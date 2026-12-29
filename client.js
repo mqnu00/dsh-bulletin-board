@@ -1,0 +1,688 @@
+/**
+ * dsh-bulletin-board — browser half.
+ *
+ * Registers one `settings.section` page ("公告栏" / "Bulletin boards"):
+ * create a board (one Markdown file), bind/unbind sessions (each newly bound
+ * session gets one injected notice), inspect the file content, delete a board.
+ * All state lives on the Host; this module talks to it through the Connection
+ * RPC endpoints registered by `index.js`.
+ *
+ * Plain `window.__ModuleLoader__.load` module (no build step), React from the
+ * browser module table, styles injected as one scoped <style> element.
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-bulletin-board',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const { useCallback, useEffect, useMemo, useState } = React
+    const NS = 'dsh-bulletin-board'
+
+    const zh = {
+      nav: '公告栏',
+      title: '公告栏',
+      intro: '每个公告栏就是磁盘上的一个文本文件。把会话绑定进来，它们会各收到一条通知，之后自己读文件、自己追加消息。',
+      refreshList: '刷新列表',
+      newLabel: '公告栏标题',
+      newPlaceholder: '新公告栏标题，比如：前端讨论',
+      create: '新建公告栏',
+      creating: '正在新建…',
+      loading: '正在加载…',
+      empty: '还没有公告栏。新建一个，它会成为一个 Markdown 文件。',
+      titleRequired: '先给公告栏起个标题。',
+      titleTooLong: '标题最多 60 个字。',
+      path: '文件',
+      members: '成员',
+      noMembers: '还没有绑定任何会话。',
+      notified: '通知已投递到会话，等它下次运行时就能看到。',
+      pending: '通知还没投递：等这个会话下次启动时会自动补上。',
+      notifiedShort: '已投递',
+      pendingShort: '待投递',
+      unbindNamed: '把 {name} 从公告栏移除',
+      bind: '绑定会话',
+      bindClose: '收起',
+      bindTitle: '选择要绑定的会话',
+      bindFilter: '按标题或会话 ID 筛选…',
+      noSessions: '没有可选的会话。',
+      noBindable: '没有可绑定的会话（都绑过了，或筛选没匹配到）。',
+      running: '运行中',
+      binding: '正在绑定…',
+      bindSelected: '绑定所选（{count}）',
+      viewContent: '查看内容',
+      hideContent: '收起内容',
+      refreshContent: '刷新内容',
+      loadingContent: '正在读取…',
+      contentMissingNamed: '文件不见了：{path}',
+      contentEmpty: '公告栏还是空的。',
+      truncated: '文件较大，只显示最后 {chars} 个字符。',
+      delete: '删除',
+      deleteConfirm: '删除这个公告栏？它的文件也会一起删掉，无法恢复。',
+      confirmDelete: '确认删除',
+      deleting: '正在删除…',
+      cancel: '取消',
+      errorGeneric: '操作失败。',
+      errTitleTooLong: '标题最多 60 个字。',
+      errSessionIds: '会话列表格式不对。',
+      errSessionId: '会话 ID 不合法。',
+      errBoardId: '公告栏 ID 不合法。',
+      errBoardNotFound: '找不到这个公告栏，可能已被删除。',
+      errTooManyMembers: '一个公告栏最多绑定 64 个会话。',
+      errStateCorrupt: '公告栏状态文件损坏了（state.json）。',
+      errRpcUnavailable: '连不上宿主，请确认 DSH 正常运行。',
+    }
+
+    const en = {
+      nav: 'Bulletin boards',
+      title: 'Bulletin boards',
+      intro: 'Each bulletin board is a plain text file on disk. Bind sessions to it: each one receives a single notice and then reads and appends to the file on its own.',
+      refreshList: 'Refresh list',
+      newLabel: 'Board title',
+      newPlaceholder: 'New board title, e.g. Frontend discussion',
+      create: 'Create board',
+      creating: 'Creating…',
+      loading: 'Loading…',
+      empty: 'No boards yet. Create one and it becomes a Markdown file.',
+      titleRequired: 'Give the board a title first.',
+      titleTooLong: 'Titles are limited to 60 characters.',
+      path: 'File',
+      members: 'Members',
+      noMembers: 'No sessions bound yet.',
+      notified: 'The notice has been delivered; the session sees it on its next turn.',
+      pending: 'Not delivered yet: the notice is injected when this session next starts.',
+      notifiedShort: 'delivered',
+      pendingShort: 'pending',
+      unbindNamed: 'Remove {name} from the board',
+      bind: 'Bind sessions',
+      bindClose: 'Close',
+      bindTitle: 'Choose sessions to bind',
+      bindFilter: 'Filter by title or session ID…',
+      noSessions: 'No sessions available.',
+      noBindable: 'No bindable sessions (all bound, or none match the filter).',
+      running: 'running',
+      binding: 'Binding…',
+      bindSelected: 'Bind selected ({count})',
+      viewContent: 'View content',
+      hideContent: 'Hide content',
+      refreshContent: 'Refresh content',
+      loadingContent: 'Reading…',
+      contentMissingNamed: 'File is missing: {path}',
+      contentEmpty: 'The board is empty.',
+      truncated: 'File is large; showing only the last {chars} characters.',
+      delete: 'Delete',
+      deleteConfirm: 'Delete this board? Its file is deleted too and cannot be recovered.',
+      confirmDelete: 'Delete it',
+      deleting: 'Deleting…',
+      cancel: 'Cancel',
+      errorGeneric: 'Something went wrong.',
+      errTitleTooLong: 'Titles are limited to 60 characters.',
+      errSessionIds: 'The session list is malformed.',
+      errSessionId: 'Invalid session ID.',
+      errBoardId: 'Invalid board ID.',
+      errBoardNotFound: 'Board not found; it may have been deleted.',
+      errTooManyMembers: 'A board holds at most 64 sessions.',
+      errStateCorrupt: 'The board state file (state.json) is corrupt.',
+      errRpcUnavailable: 'Cannot reach the host. Check that DSH is running.',
+    }
+
+    const ERROR_KEYS = {
+      'invalid-title': 'titleRequired',
+      'title-too-long': 'titleTooLong',
+      'invalid-session-ids': 'errSessionIds',
+      'invalid-session-id': 'errSessionId',
+      'invalid-board-id': 'errBoardId',
+      'board-not-found': 'errBoardNotFound',
+      'too-many-members': 'errTooManyMembers',
+      'state-corrupt': 'errStateCorrupt',
+      'rpc-unavailable': 'errRpcUnavailable',
+    }
+
+    const CSS_TEXT = [
+      '.dshbb-section { display: flex; flex-direction: column; gap: 14px; width: 100%; font-size: 13px; line-height: 1.55; color: var(--dsw-alias-label-primary, inherit); }',
+      '.dshbb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }',
+      '.dshbb-h { margin: 0; font-size: 17px; font-weight: 650; }',
+      '.dshbb-intro { margin: 4px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 68%, transparent)); }',
+      '.dshbb-create { display: flex; gap: 8px; }',
+      '.dshbb-input { flex: 1; min-width: 0; padding: 7px 10px; font: inherit; font-size: 12.5px; color: inherit; background: var(--dsw-alias-bg-base, transparent); border: 1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 24%, transparent)); border-radius: 8px; outline: none; }',
+      '.dshbb-input:focus { border-color: var(--dsw-alias-brand-primary, #4d6bfe); box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-brand-primary, #4d6bfe) 22%, transparent); }',
+      '.dshbb-btn { padding: 7px 12px; font: inherit; font-size: 12.5px; line-height: 1.2; color: inherit; background: transparent; border: 1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 24%, transparent)); border-radius: 8px; cursor: pointer; white-space: nowrap; }',
+      '.dshbb-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, color-mix(in srgb, currentColor 8%, transparent)); }',
+      '.dshbb-btn:disabled { opacity: .5; cursor: default; }',
+      '.dshbb-btn:focus-visible, .dshbb-input:focus-visible, .dshbb-chip-x:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4d6bfe); outline-offset: 1px; }',
+      '.dshbb-small { padding: 4px 9px; font-size: 12px; }',
+      '.dshbb-primary { color: #fff; background: var(--dsw-alias-brand-primary, #4d6bfe); border-color: transparent; }',
+      '.dshbb-primary:hover:not(:disabled) { background: var(--dsw-alias-brand-primary, #4d6bfe); filter: brightness(1.07); }',
+      '.dshbb-danger { color: var(--dsw-alias-state-error-primary, #d92d20); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d92d20) 38%, transparent); }',
+      '.dshbb-danger-solid { color: #fff; background: var(--dsw-alias-state-error-primary, #d92d20); border-color: transparent; }',
+      '.dshbb-muted { font-size: 12px; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 65%, transparent)); }',
+      '.dshbb-error { padding: 8px 10px; border-radius: 8px; font-size: 12.5px; overflow-wrap: anywhere; color: var(--dsw-alias-state-error-primary, #d92d20); border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #d92d20) 35%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d92d20) 8%, transparent); }',
+      '.dshbb-empty { padding: 18px; border: 1px dashed var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 24%, transparent)); border-radius: 10px; font-size: 12.5px; text-align: center; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 70%, transparent)); }',
+      '.dshbb-list { display: flex; flex-direction: column; gap: 10px; }',
+      '.dshbb-card { display: flex; flex-direction: column; gap: 9px; padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 14%, transparent)); border-radius: 12px; background: var(--dsw-alias-bg-layer-1, transparent); }',
+      '.dshbb-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }',
+      '.dshbb-card-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }',
+      '.dshbb-title { font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }',
+      '.dshbb-created { font-size: 11.5px; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 65%, transparent)); }',
+      '.dshbb-actions { display: flex; gap: 6px; flex-wrap: wrap; }',
+      '.dshbb-path { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 65%, transparent)); }',
+      '.dshbb-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, currentColor 7%, transparent); color: var(--dsw-alias-label-primary, inherit); overflow-wrap: anywhere; }',
+      '.dshbb-members { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }',
+      '.dshbb-members-label { font-size: 12px; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 65%, transparent)); }',
+      '.dshbb-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 4px 2px 8px; border: 1px solid var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 20%, transparent)); border-radius: 999px; background: color-mix(in srgb, currentColor 4%, transparent); }',
+      '.dshbb-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--dsw-alias-state-warning-primary, #d99a2b); }',
+      '.dshbb-dot-ok { background: var(--dsw-alias-state-success-primary, #1f9d55); }',
+      '.dshbb-chip-label { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }',
+      '.dshbb-chip-state { font-size: 10.5px; white-space: nowrap; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 65%, transparent)); }',
+      '.dshbb-chip-x { padding: 2px 5px; font-size: 14px; line-height: 1; color: inherit; opacity: .65; background: transparent; border: 0; border-radius: 50%; cursor: pointer; }',
+      '.dshbb-chip-x:hover:not(:disabled) { opacity: 1; background: color-mix(in srgb, currentColor 10%, transparent); }',
+      '.dshbb-chip-x:disabled { opacity: .35; cursor: default; }',
+      '.dshbb-picker { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 14%, transparent)); border-radius: 10px; background: var(--dsw-alias-bg-layer-2, color-mix(in srgb, currentColor 3%, transparent)); }',
+      '.dshbb-picker-head { font-size: 12.5px; font-weight: 600; }',
+      '.dshbb-session-list { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow-y: auto; }',
+      '.dshbb-session { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }',
+      '.dshbb-session:hover { background: color-mix(in srgb, currentColor 6%, transparent); }',
+      '.dshbb-session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+      '.dshbb-session-id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; white-space: nowrap; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 65%, transparent)); }',
+      '.dshbb-tag { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; background: color-mix(in srgb, currentColor 10%, transparent); }',
+      '.dshbb-picker-foot { display: flex; justify-content: flex-end; gap: 8px; }',
+      '.dshbb-content { display: flex; flex-direction: column; gap: 6px; }',
+      '.dshbb-content-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }',
+      '.dshbb-pre { margin: 0; padding: 10px; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; border-radius: 8px; background: color-mix(in srgb, currentColor 5%, transparent); border: 1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 12%, transparent)); }',
+      '.dshbb-confirm { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #d92d20) 30%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d92d20) 7%, transparent); }',
+    ].join('\n')
+
+    function shortId(id) {
+      const text = String(id)
+      if (text.length <= 26) return text
+      return `${text.slice(0, 16)}…${text.slice(-6)}`
+    }
+
+    function formatTime(value) {
+      if (typeof value !== 'string' || value === '') return ''
+      const date = new Date(value)
+      if (Number.isNaN(date.getTime())) return ''
+      try {
+        return date.toLocaleString()
+      } catch {
+        return value
+      }
+    }
+
+    function formatBytes(size) {
+      const value = Number(size)
+      if (!Number.isFinite(value) || value < 0) return ''
+      if (value < 1024) return `${value} B`
+      if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
+      return `${(value / 1024 / 1024).toFixed(1)} MB`
+    }
+
+    // Service dependencies: slots + locale + connection (RPC) + sessions (picker list).
+    const inject = ['slots', 'locale', 'connection', 'sessions']
+
+    function apply(ctx) {
+      const locale = ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined)
+      const connection = ctx.connection ?? (typeof ctx.get === 'function' ? ctx.get('connection') : undefined)
+      const sessions = ctx.sessions ?? (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined)
+
+      const fallback = (key, vars) => {
+        let text = zh[key] ?? key
+        if (vars && typeof text === 'string') {
+          for (const name of Object.keys(vars)) text = text.replaceAll(`{${name}}`, String(vars[name]))
+        }
+        return text
+      }
+      let translate = null
+      try {
+        if (locale && typeof locale.bind === 'function') translate = locale.bind(NS)
+      } catch {
+        translate = null
+      }
+      const t = (key, vars) => {
+        try {
+          if (translate) {
+            const value = vars === undefined ? translate(key) : translate(key, vars)
+            if (typeof value === 'string' && value !== '') return value
+          }
+        } catch {
+          // Fall back to the bundled Chinese dictionary.
+        }
+        return fallback(key, vars)
+      }
+      const describeError = (err) => {
+        const code = err && typeof err.code === 'string' ? err.code : undefined
+        if (code !== undefined && ERROR_KEYS[code]) return t(ERROR_KEYS[code])
+        const message = err && err.message ? String(err.message) : ''
+        return message !== '' ? message : t('errorGeneric')
+      }
+
+      function readSessionList() {
+        try {
+          const snap = sessions && sessions.list && typeof sessions.list.getSnapshot === 'function'
+            ? sessions.list.getSnapshot()
+            : undefined
+          if (snap && typeof snap === 'object') return snap
+        } catch {
+          // A missing session list only limits the picker; boards still work.
+        }
+        return { ids: [], byId: {} }
+      }
+
+      function rpc(method, payload) {
+        if (!connection || !connection.rpc || typeof connection.rpc.call !== 'function') {
+          const error = new Error('connection service unavailable')
+          error.code = 'rpc-unavailable'
+          return Promise.reject(error)
+        }
+        return Promise.resolve(connection.rpc.call('/api', `${NS}/${method}`, payload || {})).then((result) => {
+          if (!result || result.ok !== true) {
+            const message = result && result.error && result.error.message ? result.error.message : 'request failed'
+            const error = new Error(message)
+            if (result && result.error && typeof result.error.code === 'string') error.code = result.error.code
+            throw error
+          }
+          return result.value
+        })
+      }
+
+      function BulletinBoardSection() {
+        const [boards, setBoards] = useState([])
+        const [loaded, setLoaded] = useState(false)
+        const [refreshing, setRefreshing] = useState(false)
+        const [error, setError] = useState('')
+        const [title, setTitle] = useState('')
+        const [titleError, setTitleError] = useState('')
+        const [busy, setBusy] = useState('')
+        const [sessionsSnap, setSessionsSnap] = useState(() => readSessionList())
+        const [openContent, setOpenContent] = useState([])
+        const [contents, setContents] = useState({})
+        const [picker, setPicker] = useState('')
+        const [filter, setFilter] = useState('')
+        const [picks, setPicks] = useState([])
+        const [confirmDelete, setConfirmDelete] = useState('')
+
+        const reload = useCallback(async () => {
+          setRefreshing(true)
+          try {
+            const res = await rpc('list')
+            setBoards(res && Array.isArray(res.boards) ? res.boards : [])
+            setError('')
+          } catch (err) {
+            setError(describeError(err))
+          } finally {
+            setRefreshing(false)
+            setLoaded(true)
+          }
+        }, [])
+
+        useEffect(() => {
+          void reload()
+        }, [reload])
+
+        useEffect(() => {
+          const list = sessions && sessions.list
+          if (!list || typeof list.subscribe !== 'function') return undefined
+          const onChange = () => setSessionsSnap(readSessionList())
+          onChange()
+          return list.subscribe(onChange)
+        }, [])
+
+        const allSessions = useMemo(() => {
+          const byId = sessionsSnap && sessionsSnap.byId && typeof sessionsSnap.byId === 'object' ? sessionsSnap.byId : {}
+          const ids = Array.isArray(sessionsSnap && sessionsSnap.ids) ? sessionsSnap.ids : Object.keys(byId)
+          const rows = []
+          const seen = new Set()
+          for (const id of ids.concat(Object.keys(byId))) {
+            if (typeof id !== 'string' || seen.has(id)) continue
+            seen.add(id)
+            const row = byId[id]
+            if (!row) continue
+            rows.push({
+              id,
+              title: typeof row.displayTitle === 'string' && row.displayTitle !== ''
+                ? row.displayTitle
+                : (typeof row.title === 'string' && row.title !== '' ? row.title : id),
+              running: Boolean(row.running),
+            })
+          }
+          return rows
+        }, [sessionsSnap])
+
+        function labelOf(sessionId) {
+          const byId = sessionsSnap && sessionsSnap.byId && typeof sessionsSnap.byId === 'object' ? sessionsSnap.byId : {}
+          const row = byId[sessionId]
+          if (row && typeof row.displayTitle === 'string' && row.displayTitle !== '') return row.displayTitle
+          return shortId(sessionId)
+        }
+
+        async function onCreate(event) {
+          if (event && typeof event.preventDefault === 'function') event.preventDefault()
+          const value = title.trim()
+          if (value === '') {
+            setTitleError(t('titleRequired'))
+            return
+          }
+          setTitleError('')
+          setBusy('create')
+          try {
+            await rpc('create', { title: value })
+            setTitle('')
+            await reload()
+          } catch (err) {
+            setError(describeError(err))
+          } finally {
+            setBusy('')
+          }
+        }
+
+        async function loadContent(board) {
+          setBusy(`content:${board.id}`)
+          try {
+            const res = await rpc('read', { boardId: board.id })
+            setContents(prev => ({ ...prev, [board.id]: res }))
+            setError('')
+          } catch (err) {
+            setError(describeError(err))
+          } finally {
+            setBusy('')
+          }
+        }
+
+        function toggleContent(board) {
+          if (openContent.includes(board.id)) {
+            setOpenContent(prev => prev.filter(id => id !== board.id))
+            return
+          }
+          setOpenContent(prev => [...prev, board.id])
+          void loadContent(board)
+        }
+
+        function togglePicker(board) {
+          if (picker === board.id) {
+            setPicker('')
+            setFilter('')
+            setPicks([])
+            return
+          }
+          setPicker(board.id)
+          setFilter('')
+          setPicks([])
+        }
+
+        function togglePick(sessionId) {
+          setPicks(prev => (prev.includes(sessionId) ? prev.filter(id => id !== sessionId) : [...prev, sessionId]))
+        }
+
+        async function bindSelected(board) {
+          if (picks.length === 0) return
+          setBusy(`bind:${board.id}`)
+          try {
+            await rpc('bind', { boardId: board.id, sessionIds: picks })
+            setPicks([])
+            setFilter('')
+            setPicker('')
+            setError('')
+            await reload()
+          } catch (err) {
+            setError(describeError(err))
+          } finally {
+            setBusy('')
+          }
+        }
+
+        async function unbindMember(board, sessionId) {
+          setBusy(`unbind:${board.id}:${sessionId}`)
+          try {
+            await rpc('unbind', { boardId: board.id, sessionId })
+            setError('')
+            await reload()
+          } catch (err) {
+            setError(describeError(err))
+          } finally {
+            setBusy('')
+          }
+        }
+
+        async function removeBoard(board) {
+          setBusy(`delete:${board.id}`)
+          try {
+            await rpc('remove', { boardId: board.id })
+            setConfirmDelete('')
+            setOpenContent(prev => prev.filter(id => id !== board.id))
+            setContents(prev => {
+              const next = { ...prev }
+              delete next[board.id]
+              return next
+            })
+            if (picker === board.id) {
+              setPicker('')
+              setPicks([])
+              setFilter('')
+            }
+            setError('')
+            await reload()
+          } catch (err) {
+            setError(describeError(err))
+          } finally {
+            setBusy('')
+          }
+        }
+
+        function memberChip(board, member) {
+          const name = labelOf(member.sessionId)
+          return h('span', {
+            key: member.sessionId,
+            className: 'dshbb-chip',
+            title: member.announced ? t('notified') : t('pending'),
+          },
+            h('span', { className: member.announced ? 'dshbb-dot dshbb-dot-ok' : 'dshbb-dot' }),
+            h('span', { className: 'dshbb-chip-label' }, name),
+            h('span', { className: 'dshbb-chip-state' }, member.announced ? t('notifiedShort') : t('pendingShort')),
+            h('button', {
+              type: 'button',
+              className: 'dshbb-chip-x',
+              title: t('unbindNamed', { name }),
+              'aria-label': t('unbindNamed', { name }),
+              disabled: Boolean(busy),
+              onClick: () => unbindMember(board, member.sessionId),
+            }, '×'),
+          )
+        }
+
+        function renderPicker(board) {
+          const bound = new Set(board.members.map(member => member.sessionId))
+          const needle = filter.trim().toLowerCase()
+          const candidates = allSessions.filter((s) => {
+            if (bound.has(s.id)) return false
+            if (needle === '') return true
+            return s.title.toLowerCase().includes(needle) || s.id.toLowerCase().includes(needle)
+          })
+          const binding = busy === `bind:${board.id}`
+          return h('div', { className: 'dshbb-picker' },
+            h('div', { className: 'dshbb-picker-head' }, t('bindTitle')),
+            h('input', {
+              className: 'dshbb-input',
+              type: 'search',
+              value: filter,
+              placeholder: t('bindFilter'),
+              'aria-label': t('bindFilter'),
+              onChange: event => setFilter(event.target.value),
+            }),
+            h('div', { className: 'dshbb-session-list' },
+              candidates.length === 0
+                ? h('div', { className: 'dshbb-muted' }, allSessions.length === 0 ? t('noSessions') : t('noBindable'))
+                : candidates.map(session => h('label', { key: session.id, className: 'dshbb-session' },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: picks.includes(session.id),
+                    onChange: () => togglePick(session.id),
+                  }),
+                  h('span', { className: 'dshbb-session-title' }, session.title),
+                  session.running ? h('span', { className: 'dshbb-tag' }, t('running')) : null,
+                  h('span', { className: 'dshbb-session-id', title: session.id }, shortId(session.id)),
+                )),
+            ),
+            h('div', { className: 'dshbb-picker-foot' },
+              h('button', { type: 'button', className: 'dshbb-btn', onClick: () => togglePicker(board) }, t('cancel')),
+              h('button', {
+                type: 'button',
+                className: 'dshbb-btn dshbb-primary',
+                disabled: picks.length === 0 || binding,
+                onClick: () => bindSelected(board),
+              }, binding ? t('binding') : t('bindSelected', { count: picks.length })),
+            ),
+          )
+        }
+
+        function renderContent(board) {
+          const data = contents[board.id]
+          const loading = busy === `content:${board.id}`
+          return h('div', { className: 'dshbb-content' },
+            h('div', { className: 'dshbb-content-head' },
+              h('span', { className: 'dshbb-muted' }, data && typeof data.size === 'number' ? formatBytes(data.size) : ''),
+              h('button', {
+                type: 'button',
+                className: 'dshbb-btn dshbb-small',
+                disabled: loading,
+                onClick: () => loadContent(board),
+              }, loading ? t('loadingContent') : t('refreshContent')),
+            ),
+            data === undefined
+              ? h('div', { className: 'dshbb-muted' }, t('loadingContent'))
+              : data.exists === false
+                ? h('div', { className: 'dshbb-error' }, t('contentMissingNamed', { path: data.path }))
+                : h('pre', { className: 'dshbb-pre' }, data.content === '' ? t('contentEmpty') : data.content),
+            data && data.truncated
+              ? h('div', { className: 'dshbb-muted' }, t('truncated', { chars: data.content.length }))
+              : null,
+          )
+        }
+
+        function renderBoard(board) {
+          const open = openContent.includes(board.id)
+          const pickerOpen = picker === board.id
+          const confirming = confirmDelete === board.id
+          const deleting = busy === `delete:${board.id}`
+          return h('div', { key: board.id, className: 'dshbb-card' },
+            h('div', { className: 'dshbb-card-head' },
+              h('div', { className: 'dshbb-card-title' },
+                h('span', { className: 'dshbb-title' }, board.title),
+                h('span', { className: 'dshbb-created' }, formatTime(board.createdAt)),
+              ),
+              h('div', { className: 'dshbb-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'dshbb-btn dshbb-small',
+                  'aria-expanded': open ? 'true' : 'false',
+                  onClick: () => toggleContent(board),
+                }, open ? t('hideContent') : t('viewContent')),
+                h('button', {
+                  type: 'button',
+                  className: 'dshbb-btn dshbb-small',
+                  'aria-expanded': pickerOpen ? 'true' : 'false',
+                  onClick: () => togglePicker(board),
+                }, pickerOpen ? t('bindClose') : t('bind')),
+                h('button', {
+                  type: 'button',
+                  className: 'dshbb-btn dshbb-small dshbb-danger',
+                  disabled: deleting,
+                  onClick: () => setConfirmDelete(confirming ? '' : board.id),
+                }, t('delete')),
+              ),
+            ),
+            h('div', { className: 'dshbb-path' },
+              h('span', { className: 'dshbb-members-label' }, t('path')),
+              h('code', { className: 'dshbb-code' }, board.path),
+            ),
+            h('div', { className: 'dshbb-members' },
+              h('span', { className: 'dshbb-members-label' }, t('members')),
+              board.members.length === 0
+                ? h('span', { className: 'dshbb-muted' }, t('noMembers'))
+                : board.members.map(member => memberChip(board, member)),
+            ),
+            pickerOpen ? renderPicker(board) : null,
+            open ? renderContent(board) : null,
+            confirming
+              ? h('div', { className: 'dshbb-confirm' },
+                  h('span', null, t('deleteConfirm')),
+                  h('div', { className: 'dshbb-actions' },
+                    h('button', {
+                      type: 'button',
+                      className: 'dshbb-btn dshbb-small',
+                      onClick: () => setConfirmDelete(''),
+                    }, t('cancel')),
+                    h('button', {
+                      type: 'button',
+                      className: 'dshbb-btn dshbb-small dshbb-danger-solid',
+                      disabled: deleting,
+                      onClick: () => removeBoard(board),
+                    }, deleting ? t('deleting') : t('confirmDelete')),
+                  ),
+                )
+              : null,
+          )
+        }
+
+        return h('div', { className: 'dshbb-section' },
+          h('div', { className: 'dshbb-head' },
+            h('div', null,
+              h('h2', { className: 'dshbb-h' }, t('title')),
+              h('p', { className: 'dshbb-intro' }, t('intro')),
+            ),
+            h('button', {
+              type: 'button',
+              className: 'dshbb-btn',
+              disabled: refreshing,
+              onClick: () => { void reload() },
+            }, t('refreshList')),
+          ),
+          h('form', { className: 'dshbb-create', onSubmit: onCreate },
+            h('input', {
+              className: 'dshbb-input',
+              type: 'text',
+              value: title,
+              maxLength: 60,
+              placeholder: t('newPlaceholder'),
+              'aria-label': t('newLabel'),
+              onChange: (event) => {
+                setTitle(event.target.value)
+                if (titleError !== '') setTitleError('')
+              },
+            }),
+            h('button', {
+              type: 'submit',
+              className: 'dshbb-btn dshbb-primary',
+              disabled: busy === 'create',
+            }, busy === 'create' ? t('creating') : t('create')),
+          ),
+          titleError ? h('div', { className: 'dshbb-error' }, titleError) : null,
+          error ? h('div', { className: 'dshbb-error', role: 'alert' }, error) : null,
+          !loaded
+            ? h('div', { className: 'dshbb-muted' }, t('loading'))
+            : boards.length === 0
+              ? h('div', { className: 'dshbb-empty' }, t('empty'))
+              : h('div', { className: 'dshbb-list' }, boards.map(board => renderBoard(board))),
+        )
+      }
+
+      if (locale && typeof locale.register === 'function') {
+        ctx.effect(() => locale.register(NS, { zh, en }), `${NS}: locale`)
+      }
+      ctx.effect(() => {
+        const style = document.createElement('style')
+        style.setAttribute('data-dsh-plugin', NS)
+        style.textContent = CSS_TEXT
+        document.head.appendChild(style)
+        return () => { style.remove() }
+      }, `${NS}: styles`)
+
+      ctx.slots.inject('settings.section', () => ctx.slots.register({
+        name: 'settings.section',
+        id: 'bulletin-board',
+        order: 31,
+        label: () => t('nav'),
+        locale: NS,
+      }, BulletinBoardSection))
+    }
+
+    return { inject, apply }
+  },
+})

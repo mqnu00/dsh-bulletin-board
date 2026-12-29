@@ -1,0 +1,10 @@
+# dsh-bulletin-board: mount the bulletin-board Host plugin.
+#
+# Each board is one Markdown file under $DSH_HOME/bulletin-board/boards/;
+# state.json under $DSH_HOME/bulletin-board/ keeps board titles and bound
+# members. No build step is required.
+- insert:
+    - id: bulletin-board
+      name: 'dsh-bulletin-board'
+      # config:
+      #   homeDir: /custom/dsh-home   # defaults to $DSH_HOME or ~/.dsh

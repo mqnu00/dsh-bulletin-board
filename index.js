@@ -1,0 +1,263 @@
+/**
+ * dsh-bulletin-board — Host half.
+ *
+ * A bulletin board is one Markdown file under `$DSH_HOME/bulletin-board/boards/`.
+ * This plugin owns only:
+ *   - a tiny state file (`state.json`): board ids/titles and the bound session
+ *     ids (+ whether the one-time notice was delivered);
+ *   - the one-time notice injected into each bound session at bind time (or at
+ *     the session's next activation when it was not live);
+ *   - Connection RPC endpoints used by the browser settings page:
+ *       POST /api/dsh-bulletin-board/{list,create,read,bind,unbind,remove}
+ *
+ * There is no message store, no file watcher and no cursor: sessions read and
+ * append to the Markdown file themselves, exactly as the notice tells them to.
+ *
+ * @module dsh-bulletin-board
+ */
+
+import { BoardError, BoardStore, buildNoticeMessage, resolveDshHome } from './lib/core.js'
+
+export const name = 'dsh-bulletin-board'
+
+/** The live agent registry is the only hard dependency (notices go into its inboxes). */
+export const inject = ['agents']
+
+const NS = 'dsh-bulletin-board'
+
+/** @param {unknown} value - result payload. @returns {{ok: true, value: unknown}} RPC success envelope. */
+function ok(value) {
+  return { ok: true, value }
+}
+
+/** @param {string} code - stable code. @param {string} message - human message. @returns {{ok: false, error: {code: string, message: string, details: object}}} RPC failure envelope. */
+function fail(code, message) {
+  return { ok: false, error: { code, message, details: {} } }
+}
+
+/**
+ * One buffered Fetch handler speaking the Connection RPC JSON envelope
+ * (the same shape the official client `connection.rpc.call` sends).
+ * @param {string} expectedMethod - exact `method` the client must send.
+ * @param {(payload: any) => any} handle - business handler returning `{ok,...}`.
+ * @returns {(request: Request) => Promise<Response>} Fetch handler.
+ */
+function createRpcFetchHandler(expectedMethod, handle) {
+  return async (request) => {
+    const mediaType = request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+    if (mediaType !== 'application/json') {
+      return new Response('content type must be application/json', { status: 415 })
+    }
+    let body
+    try {
+      body = await request.json()
+    } catch {
+      return new Response('body is not JSON', { status: 400 })
+    }
+    const rpcId = typeof body?.rpcId === 'string' ? body.rpcId : 'invalid-request'
+    if (body?.type !== 'client-request' || typeof body?.rpcId !== 'string' || body.method !== expectedMethod) {
+      return Response.json({
+        type: 'server-response',
+        rpcId,
+        result: {
+          ok: false,
+          error: {
+            code: 'gateway/bad-request',
+            message: `invalid client-request for ${JSON.stringify(expectedMethod)}`,
+            details: {},
+          },
+        },
+      })
+    }
+    try {
+      const result = await handle(body.payload)
+      return Response.json({ type: 'server-response', rpcId, result })
+    } catch (error) {
+      return new Response(`handler failure: ${error instanceof Error ? error.message : String(error)}`, { status: 500 })
+    }
+  }
+}
+
+/**
+ * Mount the bulletin-board Host plugin.
+ * @param {any} ctx - plugin context.
+ * @param {{homeDir?: string}} [config] - optional row config (defaults to $DSH_HOME / ~/.dsh).
+ */
+export function apply(ctx, config) {
+  const homeDir = typeof config?.homeDir === 'string' && config.homeDir.trim() !== ''
+    ? config.homeDir
+    : resolveDshHome(process.env)
+  const store = new BoardStore(homeDir)
+  const log = typeof ctx.logger === 'function' ? ctx.logger('bulletin-board') : console
+  const warn = (message) => {
+    try {
+      if (typeof log?.warn === 'function') log.warn(message)
+    } catch {
+      // A logger failure must never break delivery.
+    }
+  }
+
+  /**
+   * Deliver every pending notice for one session by injecting it into the
+   * live agent's inbox. `inject` does not wake an idle agent: the notice waits
+   * until the session's next turn, which is the agreed pull model.
+   * @param {string} sessionId - bound session id.
+   * @returns {number} number of notices injected now.
+   */
+  function deliverPending(sessionId) {
+    let agent
+    try {
+      agent = typeof ctx.agents?.get === 'function' ? ctx.agents.get(sessionId) : undefined
+    } catch {
+      agent = undefined
+    }
+    if (agent === undefined || agent === null) return 0
+
+    let pending
+    try {
+      pending = store.pendingFor(sessionId)
+    } catch (error) {
+      warn(`[bulletin-board] cannot read state while delivering to ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+      return 0
+    }
+
+    let delivered = 0
+    for (const { board } of pending) {
+      try {
+        agent.inject(buildNoticeMessage(board))
+        store.markAnnounced(board.id, sessionId)
+        delivered += 1
+      } catch (error) {
+        warn(`[bulletin-board] failed to deliver notice "${board.title}" to ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return delivered
+  }
+
+  // A session that was offline when bound gets its pending notice when it next
+  // starts (fresh or resumed). Same discipline as other Host inbox writers:
+  // decide synchronously, do the work in a microtask, never break agent creation.
+  ctx.on('agent/created', (payload) => {
+    try {
+      const id = payload?.agent?.id
+      if (typeof id !== 'string' || id === '') return undefined
+      const signal = payload.signal
+      queueMicrotask(() => {
+        if (signal?.aborted === true) return
+        try {
+          deliverPending(id)
+        } catch (error) {
+          warn(`[bulletin-board] catch-up delivery failed for ${id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      })
+    } catch (error) {
+      warn(`[bulletin-board] agent/created listener failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return undefined
+  })
+
+  // Plugin reload (HMR) with sessions already live: deliver anything pending.
+  queueMicrotask(() => {
+    try {
+      const live = typeof ctx.agents?.list === 'function' ? ctx.agents.list() : []
+      for (const agent of live) {
+        if (typeof agent?.id === 'string') deliverPending(agent.id)
+      }
+    } catch (error) {
+      warn(`[bulletin-board] live-session catch-up failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  })
+
+  /** @param {any} payload - RPC payload. @returns {string} cleaned board id or throws. */
+  function requireBoardId(payload) {
+    const boardId = payload?.boardId
+    if (typeof boardId !== 'string' || boardId === '') throw new BoardError('invalid-board-id', 'boardId is required')
+    return boardId
+  }
+
+  const service = {
+    /** @returns {{boards: any[]}} all boards. */
+    list() {
+      return { boards: store.list() }
+    },
+
+    /**
+     * @param {any} payload - { title, sessionIds? }.
+     * @returns {{board: any}} the created board.
+     */
+    create(payload) {
+      const { board, added } = store.create({ title: payload?.title, sessionIds: payload?.sessionIds })
+      for (const sessionId of added) deliverPending(sessionId)
+      return { board: store.get(board.id) }
+    },
+
+    /**
+     * @param {any} payload - { boardId }.
+     * @returns {any} board view plus file content.
+     */
+    read(payload) {
+      return store.read(requireBoardId(payload))
+    },
+
+    /**
+     * @param {any} payload - { boardId, sessionIds }.
+     * @returns {{board: any}} the updated board.
+     */
+    bind(payload) {
+      const { board, added } = store.bind(requireBoardId(payload), payload?.sessionIds)
+      for (const sessionId of added) deliverPending(sessionId)
+      return { board: store.get(board.id) }
+    },
+
+    /**
+     * @param {any} payload - { boardId, sessionId }.
+     * @returns {{board: any}} the updated board.
+     */
+    unbind(payload) {
+      return { board: store.unbind(requireBoardId(payload), payload?.sessionId) }
+    },
+
+    /**
+     * @param {any} payload - { boardId }.
+     * @returns {{board: any}} the removed board.
+     */
+    remove(payload) {
+      return { board: store.remove(requireBoardId(payload)) }
+    },
+  }
+
+  /** @param {string} endpoint - RPC endpoint. @param {any} payload - RPC payload. @returns {{ok: true, value: any} | {ok: false, error: any}} wrapped result. */
+  function runHandler(endpoint, payload) {
+    try {
+      return ok(service[endpoint](payload))
+    } catch (error) {
+      if (error instanceof BoardError) return fail(error.code, error.message)
+      return fail('internal-error', error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  ctx.inject(['connection'], (subCtx) => {
+    const connection = subCtx.connection ?? subCtx.get?.('connection')
+    if (typeof connection?.fetch?.register !== 'function') {
+      warn('[bulletin-board] connection.fetch.register is unavailable; the settings page cannot reach the host')
+      return undefined
+    }
+    const endpoints = ['list', 'create', 'read', 'bind', 'unbind', 'remove']
+    const disposers = endpoints.map((endpoint) => connection.fetch.register({
+      path: `/api/${NS}/${endpoint}`,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: createRpcFetchHandler(`${NS}/${endpoint}`, (payload) => runHandler(endpoint, payload)),
+    }))
+    return () => {
+      for (const dispose of disposers) {
+        try {
+          const result = dispose?.()
+          if (result && typeof result.then === 'function') result.catch(() => {})
+        } catch {
+          // Route teardown is best-effort while the host is shutting down.
+        }
+      }
+    }
+  })
+}
