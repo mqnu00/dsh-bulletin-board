@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: '公告栏',
       title: '公告栏',
-      intro: '每个公告栏是一份共享文本。把会话绑定进来，它们会各收到一条加入通知（「你已加入公告栏「…」」+ 工具用法提示），之后用 bulletin_board_read / bulletin_board_post 工具读写公告栏；发帖按「状态 / 改动文件 / 测试 / 待决问题」四段记录，这里按会话和时间分卡片展示，正文按 Markdown 渲染。有人发帖时，其他成员会收到新消息提醒。',
+      intro: '每个公告栏是一份共享文本。把会话绑定进来，它们会各收到一条加入通知（「你已加入公告栏「…」」+ 工具用法提示），之后用 bulletin_board_read / bulletin_board_post 工具读写公告栏；发帖按「状态 / 改动文件 / 测试 / 待决问题」四段记录，这里按会话和时间分卡片展示，正文按 Markdown 渲染。绑定面板除了搜索已有会话，还能选择工作区并填写会话名，新建并绑定会话。有人发帖时，其他成员会收到新消息提醒。',
       refreshList: '刷新列表',
       newLabel: '公告栏标题',
       newPlaceholder: '新公告栏标题，比如：前端讨论',
@@ -71,8 +71,19 @@ window.__ModuleLoader__.load({
       bind: '绑定会话',
       bindClose: '收起',
       bindTitle: '选择要绑定的会话',
+      createSessionTitle: '创建新会话',
+      createWorkspaceLabel: '工作区',
+      createWorkspacePlaceholder: '选择工作区…',
+      createNameLabel: '会话名',
+      createNamePlaceholder: '新会话名',
+      createAndBind: '创建并绑定',
+      creatingSession: '正在创建…',
+      noWorkspaces: '还没有工作区，先在侧边栏添加工作区。',
+      bindExisting: '或绑定已有会话',
       bindFilter: '按标题或会话 ID 筛选…',
       noSessions: '没有可选的会话。',
+      loadingSessions: '正在加载会话…',
+      loadingWorkspaces: '正在加载工作区…',
       noBindable: '没有可绑定的会话（都绑过了，或筛选没匹配到）。',
       running: '运行中',
       binding: '正在绑定…',
@@ -99,12 +110,19 @@ window.__ModuleLoader__.load({
       errStateCorrupt: '公告栏状态文件损坏了（state.json）。',
       errTitleTaken: '已经有同名公告栏了，换个标题。',
       errRpcUnavailable: '连不上宿主，请确认 DSH 正常运行。',
+      createWorkspaceRequired: '先选择一个工作区。',
+      createNameRequired: '先填会话名。',
+      errSessionsUnavailable: '当前环境不支持创建会话。',
+      errSessionCreate: '创建会话失败，请重试。',
+      errSessionTitleInvalid: '会话名不能为空，也不能只有不可见字符。',
+      errWorkspaceNotFound: '找不到这个工作区，可能已被删掉；刷新后再试。',
+      errSessionAttach: '会话已创建，但没能加入这个工作区。',
     }
 
     const en = {
       nav: 'Bulletin boards',
       title: 'Bulletin boards',
-      intro: 'Each board is shared text. Bind sessions to it: each one receives a join notice (“你已加入公告栏「…」” plus tool hints) and then reads and posts through the bulletin_board_read / bulletin_board_post tools. Posts follow four fixed sections (status / files changed / tests / open questions); this page shows them as cards per session and time, with Markdown-rendered bodies. A post reminds the other members.',
+      intro: 'Each board is shared text. Bind sessions to it: each one receives a join notice (“你已加入公告栏「…」” plus tool hints) and then reads and posts through the bulletin_board_read / bulletin_board_post tools. Posts follow four fixed sections (status / files changed / tests / open questions); this page shows them as cards per session and time, with Markdown-rendered bodies. Besides searching existing sessions, the bind picker can create a new named session in a chosen workspace and bind it. A post reminds the other members.',
       refreshList: 'Refresh list',
       newLabel: 'Board title',
       newPlaceholder: 'New board title, e.g. Frontend discussion',
@@ -143,8 +161,19 @@ window.__ModuleLoader__.load({
       bind: 'Bind sessions',
       bindClose: 'Close',
       bindTitle: 'Choose sessions to bind',
+      createSessionTitle: 'Create a new session',
+      createWorkspaceLabel: 'Workspace',
+      createWorkspacePlaceholder: 'Choose a workspace…',
+      createNameLabel: 'Session name',
+      createNamePlaceholder: 'New session name',
+      createAndBind: 'Create & bind',
+      creatingSession: 'Creating…',
+      noWorkspaces: 'No workspaces yet; add one from the sidebar first.',
+      bindExisting: 'Or bind existing sessions',
       bindFilter: 'Filter by title or session ID…',
       noSessions: 'No sessions available.',
+      loadingSessions: 'Loading sessions…',
+      loadingWorkspaces: 'Loading workspaces…',
       noBindable: 'No bindable sessions (all bound, or none match the filter).',
       running: 'running',
       binding: 'Binding…',
@@ -171,6 +200,13 @@ window.__ModuleLoader__.load({
       errStateCorrupt: 'The board state file (state.json) is corrupt.',
       errTitleTaken: 'A board with that title already exists. Choose another title.',
       errRpcUnavailable: 'Cannot reach the host. Check that DSH is running.',
+      createWorkspaceRequired: 'Choose a workspace first.',
+      createNameRequired: 'Enter a session name first.',
+      errSessionsUnavailable: 'Session creation is unavailable in this environment.',
+      errSessionCreate: 'Could not create the session. Try again.',
+      errSessionTitleInvalid: 'The session name must contain visible characters.',
+      errWorkspaceNotFound: 'Workspace not found; it may have been removed. Refresh and try again.',
+      errSessionAttach: 'The session was created but could not be attached to the workspace.',
     }
 
     const ERROR_KEYS = {
@@ -184,6 +220,13 @@ window.__ModuleLoader__.load({
       'state-corrupt': 'errStateCorrupt',
       'title-taken': 'errTitleTaken',
       'rpc-unavailable': 'errRpcUnavailable',
+      'workspace-required': 'createWorkspaceRequired',
+      'session-name-required': 'createNameRequired',
+      'sessions-unavailable': 'errSessionsUnavailable',
+      'session-create-failed': 'errSessionCreate',
+      'session/title-invalid': 'errSessionTitleInvalid',
+      'workspace/not-found': 'errWorkspaceNotFound',
+      'session/workspace-attach-failed': 'errSessionAttach',
     }
 
     const CSS_TEXT = [
@@ -227,6 +270,12 @@ window.__ModuleLoader__.load({
       '.dshbb-chip-x:disabled { opacity: .35; cursor: default; }',
       '.dshbb-picker { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 14%, transparent)); border-radius: 10px; background: var(--dsw-alias-bg-layer-2, color-mix(in srgb, currentColor 3%, transparent)); }',
       '.dshbb-picker-head { font-size: 12.5px; font-weight: 600; }',
+      '.dshbb-create-session { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px dashed var(--dsw-alias-border-l2, color-mix(in srgb, currentColor 20%, transparent)); border-radius: 8px; background: color-mix(in srgb, currentColor 3%, transparent); }',
+      '.dshbb-subhead { font-size: 12px; font-weight: 600; }',
+      '.dshbb-new-session { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; gap: 8px; align-items: center; }',
+      '.dshbb-select { flex: none; width: 100%; cursor: pointer; }',
+      '.dshbb-picker-divider { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 65%, transparent)); }',
+      '.dshbb-picker-divider::before, .dshbb-picker-divider::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, currentColor 12%, transparent); }',
       '.dshbb-session-list { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow-y: auto; }',
       '.dshbb-session { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }',
       '.dshbb-session:hover { background: color-mix(in srgb, currentColor 6%, transparent); }',
@@ -357,13 +406,63 @@ window.__ModuleLoader__.load({
       }))
     }
 
-    // Service dependencies: slots + locale + connection (RPC) + sessions (picker list).
-    const inject = ['slots', 'locale', 'connection', 'sessions']
+    /**
+     * Create one session in a workspace and pin the requested title. This is
+     * the same two-step path the workspace UI uses: `sessions.create()` has no
+     * title parameter, while `session.rename()` sets the durable user title.
+     * @param {any} sessions - Client sessions service.
+     * @param {unknown} workspaceId - target workspace id.
+     * @param {unknown} rawName - requested session name.
+     * @returns {Promise<string>} the new session id.
+     */
+    async function createNamedSession(sessions, workspaceId, rawName) {
+      const name = typeof rawName === 'string' ? rawName.trim() : ''
+      if (typeof workspaceId !== 'string' || workspaceId === '') {
+        const error = new Error('workspace is required')
+        error.code = 'workspace-required'
+        throw error
+      }
+      if (name === '') {
+        const error = new Error('session name is required')
+        error.code = 'session-name-required'
+        throw error
+      }
+      if (!sessions || typeof sessions.create !== 'function' || typeof sessions.using !== 'function') {
+        const error = new Error('session creation is unavailable')
+        error.code = 'sessions-unavailable'
+        throw error
+      }
+      const sessionId = await sessions.create({ workspaceId })
+      if (typeof sessionId !== 'string' || sessionId === '') {
+        const error = new Error('session creation returned no session id')
+        error.code = 'session-create-failed'
+        throw error
+      }
+      const renamed = await sessions.using(
+        sessionId,
+        { source: 'bulletinBoard' },
+        reference => reference.binding.session.rename(name),
+      )
+      if (!renamed || renamed.ok !== true) {
+        const failure = renamed && renamed.error && typeof renamed.error === 'object' ? renamed.error : {}
+        const error = new Error(
+          typeof failure.message === 'string' && failure.message !== '' ? failure.message : 'session rename failed',
+        )
+        if (typeof failure.code === 'string' && failure.code !== '') error.code = failure.code
+        throw error
+      }
+      return sessionId
+    }
+
+    // Service dependencies: slots + locale + connection (RPC) + sessions
+    // (session list/creation) + workspaces (target of a new session).
+    const inject = ['slots', 'locale', 'connection', 'sessions', 'workspaces']
 
     function apply(ctx) {
       const locale = ctx.locale ?? (typeof ctx.get === 'function' ? ctx.get('locale') : undefined)
       const connection = ctx.connection ?? (typeof ctx.get === 'function' ? ctx.get('connection') : undefined)
       const sessions = ctx.sessions ?? (typeof ctx.get === 'function' ? ctx.get('sessions') : undefined)
+      const workspaces = ctx.workspaces ?? (typeof ctx.get === 'function' ? ctx.get('workspaces') : undefined)
 
       const fallback = (key, vars) => {
         let text = zh[key] ?? key
@@ -390,7 +489,8 @@ window.__ModuleLoader__.load({
         return fallback(key, vars)
       }
       const describeError = (err) => {
-        const code = err && typeof err.code === 'string' ? err.code : undefined
+        const failure = err && err.rpcError && typeof err.rpcError === 'object' ? err.rpcError : err
+        const code = failure && typeof failure.code === 'string' ? failure.code : undefined
         if (code !== undefined && ERROR_KEYS[code]) return t(ERROR_KEYS[code])
         const message = err && err.message ? String(err.message) : ''
         return message !== '' ? message : t('errorGeneric')
@@ -406,6 +506,18 @@ window.__ModuleLoader__.load({
           // A missing session list only limits the picker; boards still work.
         }
         return { ids: [], byId: {} }
+      }
+
+      function readWorkspaceList() {
+        try {
+          const snap = workspaces && workspaces.list && typeof workspaces.list.getSnapshot === 'function'
+            ? workspaces.list.getSnapshot()
+            : undefined
+          if (snap && Array.isArray(snap.items)) return snap
+        } catch {
+          // A missing workspace list only disables creating sessions; boards still work.
+        }
+        return { items: [] }
       }
 
       function rpc(method, payload) {
@@ -441,6 +553,10 @@ window.__ModuleLoader__.load({
         const [filter, setFilter] = useState('')
         const [picks, setPicks] = useState([])
         const [confirmDelete, setConfirmDelete] = useState('')
+        const [workspacesSnap, setWorkspacesSnap] = useState(() => readWorkspaceList())
+        const [newWorkspaceId, setNewWorkspaceId] = useState('')
+        const [newSessionName, setNewSessionName] = useState('')
+        const [pickerError, setPickerError] = useState('')
 
         const reload = useCallback(async () => {
           setRefreshing(true)
@@ -468,6 +584,14 @@ window.__ModuleLoader__.load({
           return list.subscribe(onChange)
         }, [])
 
+        useEffect(() => {
+          const list = workspaces && workspaces.list
+          if (!list || typeof list.subscribe !== 'function') return undefined
+          const onChange = () => setWorkspacesSnap(readWorkspaceList())
+          onChange()
+          return list.subscribe(onChange)
+        }, [])
+
         const allSessions = useMemo(() => {
           const byId = sessionsSnap && sessionsSnap.byId && typeof sessionsSnap.byId === 'object' ? sessionsSnap.byId : {}
           const ids = Array.isArray(sessionsSnap && sessionsSnap.ids) ? sessionsSnap.ids : Object.keys(byId)
@@ -488,6 +612,17 @@ window.__ModuleLoader__.load({
           }
           return rows
         }, [sessionsSnap])
+
+        const workspaceItems = useMemo(() => {
+          const items = Array.isArray(workspacesSnap && workspacesSnap.items) ? workspacesSnap.items : []
+          return items
+            .filter(item => item && typeof item.workspaceId === 'string' && typeof item.path === 'string')
+            .map(item => ({
+              id: item.workspaceId,
+              title: typeof item.title === 'string' && item.title !== '' ? item.title : item.path,
+              path: item.path,
+            }))
+        }, [workspacesSnap])
 
         function labelOf(sessionId) {
           const byId = sessionsSnap && sessionsSnap.byId && typeof sessionsSnap.byId === 'object' ? sessionsSnap.byId : {}
@@ -539,6 +674,8 @@ window.__ModuleLoader__.load({
         }
 
         function togglePicker(board) {
+          setPickerError('')
+          setNewSessionName('')
           if (picker === board.id) {
             setPicker('')
             setFilter('')
@@ -557,6 +694,7 @@ window.__ModuleLoader__.load({
         async function bindSelected(board) {
           if (picks.length === 0) return
           setBusy(`bind:${board.id}`)
+          setPickerError('')
           try {
             await rpc('bind', { boardId: board.id, sessionIds: picks })
             setPicks([])
@@ -565,7 +703,28 @@ window.__ModuleLoader__.load({
             setError('')
             await reload()
           } catch (err) {
-            setError(describeError(err))
+            setPickerError(describeError(err))
+          } finally {
+            setBusy('')
+          }
+        }
+
+        async function createAndBindSession(board) {
+          const chosen = workspaceItems.find(item => item.id === newWorkspaceId)
+            || (workspaceItems.length === 1 ? workspaceItems[0] : undefined)
+          setBusy(`create:${board.id}`)
+          setPickerError('')
+          try {
+            const sessionId = await createNamedSession(sessions, chosen ? chosen.id : '', newSessionName)
+            await rpc('bind', { boardId: board.id, sessionIds: [sessionId] })
+            setNewSessionName('')
+            setPicks([])
+            setFilter('')
+            setPicker('')
+            setError('')
+            await reload()
+          } catch (err) {
+            setPickerError(describeError(err))
           } finally {
             setBusy('')
           }
@@ -599,6 +758,8 @@ window.__ModuleLoader__.load({
               setPicker('')
               setPicks([])
               setFilter('')
+              setPickerError('')
+              setNewSessionName('')
             }
             setError('')
             await reload()
@@ -651,8 +812,64 @@ window.__ModuleLoader__.load({
             return s.title.toLowerCase().includes(needle) || s.id.toLowerCase().includes(needle)
           })
           const binding = busy === `bind:${board.id}`
+          const creating = busy === `create:${board.id}`
+          const chosen = workspaceItems.find(item => item.id === newWorkspaceId)
+            || (workspaceItems.length === 1 ? workspaceItems[0] : undefined)
+          const canCreate = sessions && typeof sessions.create === 'function' && typeof sessions.using === 'function'
           return h('div', { className: 'dshbb-picker' },
             h('div', { className: 'dshbb-picker-head' }, t('bindTitle')),
+            h('div', { className: 'dshbb-create-session' },
+              h('div', { className: 'dshbb-subhead' }, t('createSessionTitle')),
+              workspaceItems.length === 0
+                ? h('div', { className: 'dshbb-muted' },
+                    workspacesSnap && workspacesSnap.phase === 'pending' ? t('loadingWorkspaces') : t('noWorkspaces'))
+                : h('div', { className: 'dshbb-new-session' },
+                    h('select', {
+                      className: 'dshbb-input dshbb-select',
+                      value: chosen ? chosen.id : '',
+                      'aria-label': t('createWorkspaceLabel'),
+                      title: chosen ? chosen.path : t('createWorkspacePlaceholder'),
+                      disabled: creating,
+                      onChange: (event) => {
+                        setNewWorkspaceId(event.target.value)
+                        if (pickerError !== '') setPickerError('')
+                      },
+                    },
+                      h('option', { value: '' }, t('createWorkspacePlaceholder')),
+                      workspaceItems.map(item => h('option', {
+                        key: item.id,
+                        value: item.id,
+                        title: item.path,
+                      }, item.title)),
+                    ),
+                    h('input', {
+                      className: 'dshbb-input',
+                      type: 'text',
+                      value: newSessionName,
+                      placeholder: t('createNamePlaceholder'),
+                      'aria-label': t('createNameLabel'),
+                      disabled: creating,
+                      onChange: (event) => {
+                        setNewSessionName(event.target.value)
+                        if (pickerError !== '') setPickerError('')
+                      },
+                      onKeyDown: (event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          void createAndBindSession(board)
+                        }
+                      },
+                    }),
+                    h('button', {
+                      type: 'button',
+                      className: 'dshbb-btn dshbb-primary',
+                      disabled: creating || !canCreate || workspaceItems.length === 0,
+                      onClick: () => { void createAndBindSession(board) },
+                    }, creating ? t('creatingSession') : t('createAndBind')),
+                  ),
+            ),
+            pickerError === '' ? null : h('div', { className: 'dshbb-error' }, pickerError),
+            h('div', { className: 'dshbb-picker-divider' }, h('span', null, t('bindExisting'))),
             h('input', {
               className: 'dshbb-input',
               type: 'search',
@@ -663,7 +880,10 @@ window.__ModuleLoader__.load({
             }),
             h('div', { className: 'dshbb-session-list' },
               candidates.length === 0
-                ? h('div', { className: 'dshbb-muted' }, allSessions.length === 0 ? t('noSessions') : t('noBindable'))
+                ? h('div', { className: 'dshbb-muted' },
+                    allSessions.length > 0
+                      ? t('noBindable')
+                      : (sessionsSnap && sessionsSnap.phase === 'pending' ? t('loadingSessions') : t('noSessions')))
                 : candidates.map(session => h('label', { key: session.id, className: 'dshbb-session' },
                   h('input', {
                     type: 'checkbox',
@@ -918,6 +1138,6 @@ window.__ModuleLoader__.load({
       }, BulletinBoardSection))
     }
 
-    return { inject, apply, __test: { parseBoardContent, parseMessageSections } }
+    return { inject, apply, __test: { parseBoardContent, parseMessageSections, createNamedSession } }
   },
 })

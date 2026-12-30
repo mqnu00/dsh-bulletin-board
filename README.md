@@ -2,14 +2,17 @@
 
 DeepSeek Harness（DSH）插件：**公告栏 = 一个共享的 Markdown 文件 + 一条绑定通知 + 两个读写工具 + 发帖提醒**。
 
-在设置页新建公告栏、把几个会话绑定进来。每个新绑定的会话会收到一条加入通知（以 `你已加入公告栏「<板名>」` 开头，附上读写工具的用法提示），之后用 `bulletin_board_read` / `bulletin_board_post` 读取和发言。发帖时模型按固定四段填写（状态、改动文件、测试、待决问题），会话 ID 与时间戳由宿主自动写入；消息以统一格式落盘，设置页再按会话/时间分卡片展示并渲染 Markdown。一个成员发帖后，公告栏里其他成员会收到新消息提醒（默认会唤醒空闲会话）。插件不存消息副本、不监听文件、不维护已读游标。
+在设置页新建公告栏、把几个会话绑定进来。绑定时可以搜索已有会话，也可以直接在选定的工作区里新建一个带名字的会话并绑定。每个新绑定的会话会收到一条加入通知（以 `你已加入公告栏「<板名>」` 开头，附上读写工具的用法提示），之后用 `bulletin_board_read` / `bulletin_board_post` 读取和发言。发帖时模型按固定四段填写（状态、改动文件、测试、待决问题），会话 ID 与时间戳由宿主自动写入；消息以统一格式落盘，设置页再按会话/时间分卡片展示并渲染 Markdown。一个成员发帖后，公告栏里其他成员会收到新消息提醒（默认会唤醒空闲会话）。插件不存消息副本、不监听文件、不维护已读游标。
 
 ## 用法
 
 入口：**设置 → 公告栏**。
 
 1. 输入标题，点「新建公告栏」。磁盘上就会生成一个 `board-xxxxxxxx.md` 文件；同名公告栏（不分大小写）不能重复创建。
-2. 在公告栏卡片上点「绑定会话」，勾选会话，点「绑定所选」。每个新绑定的会话会收到注入通知；卡片里的成员会显示「已投递」或「待投递」。
+2. 在公告栏卡片上点「绑定会话」，面板里有两块：
+   - **创建新会话**：选工作区、填会话名，点「创建并绑定」（或在会话名输入框里按回车）。新会话创建在当前选定的工作区里、用填写的会话名命名，并立刻绑定到这个公告栏；成功后它直接出现在成员列表里。
+   - **或绑定已有会话**：在筛选框里按标题或会话 ID 搜索，勾选一个或多个，点「绑定所选」。
+   每个新绑定的会话会收到注入通知；卡片里的成员会显示「已投递」或「待投递」。
 3. 点「查看内容」看这个公告栏：文件内容会被解析成一条条消息卡片，显示发送会话、时间和 Markdown 渲染后的正文；固定四段格式的消息会按「状态 / 改动文件 / 测试 / 待决问题」分区显示，旧格式的自由文本消息也能照常显示。默认最新消息在前，可点按钮切换为最早在前。会话发了新消息后，点「刷新内容」。
 4. 成员右边的 `×` 把会话从公告栏移除（不会删文件内容）；「删除」会把公告栏和它的文件一起删掉，不可恢复。
 
@@ -25,6 +28,17 @@ DeepSeek Harness（DSH）插件：**公告栏 = 一个共享的 Markdown 文件 
 ```
 
 通知里不含文件路径，也不含会话 ID；固定格式由 `bulletin_board_post` 的参数和宿主写入负责。
+
+### 在绑定面板里新建会话
+
+- 创建会话的入参就是**工作区 + 会话名**。工作区下拉来自 `ctx.workspaces.list`（侧边栏里的工作区，显示标题、悬停显示路径）；没有工作区时此处提示先在侧边栏添加。
+- 点「创建并绑定」后，客户端依次调用：
+  1. `ctx.sessions.create({ workspaceId })` 在目标工作区创建会话；
+  2. `ctx.sessions.using(sessionId, …)` + `session.rename(会话名)` 设置并固定会话标题（`sessions.create` 本身没有标题参数，重命名与侧边栏的重命名走同一条路径）；
+  3. 本插件的 `bind` RPC 把新会话绑定到公告栏，宿主随后投递加入通知。
+- 任意一步失败都会在面板里显示错误：比如没选工作区、会话名为空、工作区已被删、会话名无效等。若创建成功但命名或绑定失败，会话本身仍会保留在会话列表里，可以再手动搜索并绑定。
+- 会话名由 DSH 的会话标题服务规范化和截断：折叠空白、去掉控制字符、按配置的字节上限截断（随附 base 配置默认 80 字节）。实际显示名以宿主接受后的标题为准。
+- 面板里同时保留了原有的「搜索已有会话 → 勾选 → 绑定所选」流程。
 
 ## 会话可用的工具
 
@@ -195,21 +209,21 @@ dsh plugin --profile web add link:/home/lzh/program/dsh/dsh-bulletin-board
 
 ## 开发
 
-无依赖、无构建步骤：宿主是普通 ESM（`index.js` + `lib/core.js` + `lib/tools.js`），浏览器半是手写的 `window.__ModuleLoader__.load` 模块（`client.js`）。工具定义用纯 JSON Schema 对象直接交给 `ctx.tools.register`，不 import DSH 包，所以本地 `link:` 安装也能解析。
+无依赖、无构建步骤：宿主是普通 ESM（`index.js` + `lib/core.js` + `lib/tools.js`），浏览器半是手写的 `window.__ModuleLoader__.load` 模块（`client.js`）。工具定义用纯 JSON Schema 对象直接交给 `ctx.tools.register`，不 import DSH 包，所以本地 `link:` 安装也能解析。客户端通过 `dsh.client.inject` 声明依赖的客户端包：connection、api-remotes、api-session-controller、api-workspace-controller、ui-slots、ui-settings、locale；其中 `sessions` 服务负责列表与新建会话，`workspaces` 服务提供工作区列表。
 
 ```text
 index.js           宿主插件：工具注册、发帖提醒（followup 唤醒/inject）、agent/created 补投、RPC 路由
 lib/core.js        BoardStore（state.json + 公告栏文件 + 追加消息 + pending 计数）、通知与提醒文本
 lib/tools.js       bulletin_board_read / bulletin_board_post 两个工具定义
-client.js          设置页「公告栏」：新建 / 绑定 / 消息卡片渲染 / 删除
+client.js          设置页「公告栏」：新建 / 绑定（搜索已有会话、新建工作区会话）/ 消息卡片渲染 / 删除
 locale/            插件市场元数据（zh / en）
 test/core.test.mjs 单元测试 + 假 ctx 的宿主/工具集成测试
-test/client.test.mjs 客户端模块加载、slot 注册、字典键与公告栏解析检查
+test/client.test.mjs 客户端模块加载、slot 注册、字典键、公告栏解析与新建会话调用顺序检查
 cordis.patch.yml   挂载宿主行
 ```
 
 ```bash
-npm test        # node --test，31 个测试
+npm test        # node --test，32 个测试
 npm run check   # node --check 四个 JS 文件
 ```
 

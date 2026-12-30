@@ -79,7 +79,7 @@ function loadClient() {
 
 test('client registers the bulletin-board settings section and its locales', () => {
   const { api, react, styles } = loadClient()
-  assert.deepEqual([...api.inject], ['slots', 'locale', 'connection', 'sessions'])
+  assert.deepEqual([...api.inject], ['slots', 'locale', 'connection', 'sessions', 'workspaces'])
 
   let registeredLocale = null
   const slotRegistrations = []
@@ -149,6 +149,8 @@ test('client registers the bulletin-board settings section and its locales', () 
   const errorKeys = [
     'titleRequired', 'titleTooLong', 'errSessionIds', 'errSessionId', 'errBoardId',
     'errBoardNotFound', 'errTooManyMembers', 'errStateCorrupt', 'errTitleTaken', 'errRpcUnavailable',
+    'createWorkspaceRequired', 'createNameRequired', 'errSessionsUnavailable', 'errSessionCreate',
+    'errSessionTitleInvalid', 'errWorkspaceNotFound', 'errSessionAttach',
   ]
   // Section labels are looked up dynamically from parseMessageSections().
   const sectionKeys = ['secStatus', 'secFiles', 'secTests', 'secQuestions']
@@ -222,4 +224,73 @@ test('client parses board files into messages and recognizes the fixed four sect
     ['tests', '通过'],
     ['questions', '无'],
   ])
+})
+
+test('client creates a session in the chosen workspace and renames it before binding', async () => {
+  const { api } = loadClient()
+  const { createNamedSession } = api.__test
+  assert.equal(typeof createNamedSession, 'function')
+
+  const calls = []
+  const sessions = {
+    async create(options) {
+      calls.push(['create', options])
+      return 'session-new'
+    },
+    async using(id, options, operation) {
+      calls.push(['using', id, options.source])
+      const result = await operation({
+        binding: {
+          session: {
+            async rename(title) {
+              calls.push(['rename', title])
+              return { ok: true, value: { title, seq: 1 } }
+            },
+          },
+        },
+      })
+      calls.push(['released'])
+      return result
+    },
+  }
+
+  assert.equal(await createNamedSession(sessions, 'ws-1', '  新会话  '), 'session-new')
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    ['create', { workspaceId: 'ws-1' }],
+    ['using', 'session-new', 'bulletinBoard'],
+    ['rename', '新会话'],
+    ['released'],
+  ])
+
+  await assert.rejects(
+    () => createNamedSession(sessions, '', '名字'),
+    error => error.code === 'workspace-required',
+  )
+  await assert.rejects(
+    () => createNamedSession(sessions, 'ws-1', '   '),
+    error => error.code === 'session-name-required',
+  )
+  await assert.rejects(
+    () => createNamedSession(null, 'ws-1', '名字'),
+    error => error.code === 'sessions-unavailable',
+  )
+
+  const renameFails = {
+    async create() { return 'session-bad' },
+    async using(_id, _options, operation) {
+      return operation({
+        binding: {
+          session: {
+            async rename() {
+              return { ok: false, error: { code: 'session/title-invalid', message: 'bad title' } }
+            },
+          },
+        },
+      })
+    },
+  }
+  await assert.rejects(
+    () => createNamedSession(renameFails, 'ws-1', 'x'),
+    error => error.code === 'session/title-invalid' && /bad title/.test(error.message),
+  )
 })
