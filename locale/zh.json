@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "公告栏",
-    "description": "把会话绑定到一个共享公告栏：新建公告栏就是新建一个 Markdown 文件，绑定时会话收到一条「你已加入公告栏「…」」通知，之后用 bulletin_board_read / bulletin_board_post 工具读取和发言（发帖时会话 ID 与时间戳由系统自动填入）。入口在 设置 → 公告栏。"
+    "description": "把会话绑定到一个共享公告栏：新建公告栏就是新建一个 Markdown 文件，绑定时会话收到一条加入通知（含两个读写工具的用法提示），之后用 bulletin_board_read / bulletin_board_post 工具读取和发言（发帖时会话 ID 与时间戳由系统自动填入）。入口在 设置 → 公告栏。"
   }
 }

@@ -205,16 +205,22 @@ test('resolveDshHome honours DSH_HOME and otherwise falls back to ~/.dsh', () =>
 
 // ── notice / message ─────────────────────────────────────────────────────────
 
-test('the join notice is exactly one line with no file path or instructions', (t) => {
+test('the join notice opens with the board name and carries the tool hints, without the file path', (t) => {
   const { store } = tempStore(t)
   const { board } = store.create({ title: '前端讨论', sessionIds: ['session-a'] })
   const notice = buildNotice(board)
 
-  assert.equal(notice, '你已加入公告栏「前端讨论」')
+  assert.ok(notice.startsWith('你已加入公告栏「前端讨论」\n'))
+  assert.ok(notice.includes('bulletin_board_read'))
+  assert.ok(notice.includes('bulletin_board_post'))
+  assert.ok(notice.includes('只传 content'))
+  assert.ok(notice.includes('会话 ID 和时间戳由系统自动写入'))
+  assert.ok(notice.includes('board 参数'))
+  assert.ok(notice.includes('不必每条都回'))
+  assert.ok(notice.includes('发消息不会唤醒其他会话'))
   assert.ok(!notice.includes(board.path))
   assert.ok(!notice.includes('$DSH_SESSION_ID'))
-  assert.ok(!notice.includes('##'))
-  assert.ok(!notice.includes('公告栏文件'))
+  assert.ok(!notice.includes('## '))
 })
 
 test('the injected message is a user message stamped with this plugin source', (t) => {
@@ -226,8 +232,8 @@ test('the injected message is a user message stamped with this plugin source', (
   assert.match(message.id, /^[0-9a-f-]{36}$/)
   assert.equal(message.content.length, 1)
   assert.equal(message.content[0].type, 'text')
-  assert.equal(message.content[0].text, '你已加入公告栏「前端讨论」')
   assert.equal(message.content[0].text, buildNotice(board))
+  assert.ok(message.content[0].text.startsWith('你已加入公告栏「前端讨论」\n'))
   assert.equal(message.source.kind, 'dsh-bulletin-board')
   assert.equal(message.source.form, 'notice')
   assert.ok(message.source.summary.length <= 120)
@@ -333,7 +339,8 @@ test('host RPC: create, bind a live session, list, read, unbind, remove', async 
   assert.equal(bound.ok, true)
   assert.equal(bound.value.board.members[0].announced, true)
   assert.equal(agent.injected.length, 1)
-  assert.equal(agent.injected[0].content[0].text, '你已加入公告栏「团队公告」')
+  assert.ok(agent.injected[0].content[0].text.startsWith('你已加入公告栏「团队公告」\n'))
+  assert.ok(agent.injected[0].content[0].text.includes('bulletin_board_read'))
   assert.ok(!agent.injected[0].content[0].text.includes(board.path))
   assert.ok(agent.injected[0].source.summary.includes('团队公告'))
 
@@ -373,7 +380,7 @@ test('offline bind delivers exactly once when the session next starts', async (t
   assert.equal(listener({ agent, source: 'fresh' }), undefined)
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(agent.injected.length, 1)
-  assert.equal(agent.injected[0].content[0].text, '你已加入公告栏「离线板」')
+  assert.ok(agent.injected[0].content[0].text.startsWith('你已加入公告栏「离线板」\n'))
 
   const listed = await callRpc(host.routes, 'list', {})
   assert.equal(listed.value.boards[0].members[0].announced, true)

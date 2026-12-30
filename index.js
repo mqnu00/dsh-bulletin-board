@@ -5,8 +5,9 @@
  * This plugin owns only:
  *   - a tiny state file (`state.json`): board ids/titles and the bound session
  *     ids (+ whether the one-time notice was delivered);
- *   - the one-line notice injected into each bound session at bind time (or at
- *     the session's next activation when it was not live);
+ *   - the join notice injected into each bound session at bind time (or at the
+ *     session's next activation when it was not live): the join line plus the
+ *     read/post tool hints;
  *   - two model-facing tools, `bulletin_board_read` and `bulletin_board_post`,
  *     which are the only way sessions need to read/append the board (the post
  *     tool fills the author session id and the timestamp itself);

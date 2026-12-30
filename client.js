@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: '公告栏',
       title: '公告栏',
-      intro: '每个公告栏是一份共享文本。把会话绑定进来，它们会各收到一条通知「你已加入公告栏「…」」，之后用 bulletin_board_read / bulletin_board_post 工具读写公告栏。',
+      intro: '每个公告栏是一份共享文本。把会话绑定进来，它们会各收到一条加入通知（「你已加入公告栏「…」」+ 工具用法提示），之后用 bulletin_board_read / bulletin_board_post 工具读写公告栏。',
       refreshList: '刷新列表',
       newLabel: '公告栏标题',
       newPlaceholder: '新公告栏标题，比如：前端讨论',
@@ -75,7 +75,7 @@ window.__ModuleLoader__.load({
     const en = {
       nav: 'Bulletin boards',
       title: 'Bulletin boards',
-      intro: 'Each board is shared text. Bind sessions to it: each one receives a single notice (“你已加入公告栏「…」”) and then reads and posts through the bulletin_board_read / bulletin_board_post tools.',
+      intro: 'Each board is shared text. Bind sessions to it: each one receives a join notice (“你已加入公告栏「…」” plus tool hints) and then reads and posts through the bulletin_board_read / bulletin_board_post tools.',
       refreshList: 'Refresh list',
       newLabel: 'Board title',
       newPlaceholder: 'New board title, e.g. Frontend discussion',
