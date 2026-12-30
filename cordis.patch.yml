@@ -8,3 +8,4 @@
       name: 'dsh-bulletin-board'
       # config:
       #   homeDir: /custom/dsh-home   # defaults to $DSH_HOME or ~/.dsh
+      #   wakeOnPost: true            # false = inbox context only, never wake a session

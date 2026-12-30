@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Bulletin boards",
-    "description": "Bind sessions to a shared bulletin board: each board is one Markdown file, each bound session receives a join notice (opening with “你已加入公告栏「…」” and hinting at the two tools), then reads and posts through the bulletin_board_read / bulletin_board_post tools (the post tool fills in the session id and timestamp itself). Find it in Settings → Bulletin boards."
+    "description": "Bind sessions to a shared bulletin board: each board is one Markdown file, each bound session receives a join notice (opening with “你已加入公告栏「…」” and hinting at the two tools), then reads and posts through the bulletin_board_read / bulletin_board_post tools (the post tool fills in the session id and timestamp itself). Posting reminds the other members (idle live sessions are woken by default). Find it in Settings → Bulletin boards."
   }
 }

@@ -11,15 +11,19 @@
  *   - two model-facing tools, `bulletin_board_read` and `bulletin_board_post`,
  *     which are the only way sessions need to read/append the board (the post
  *     tool fills the author session id and the timestamp itself);
+ *   - new-message reminders: after a post, every other announced member is
+ *     notified (a live session is woken with `agent.followup`, or injected
+ *     with `wakeOnPost: false`; an offline member gets a pending count that is
+ *     delivered when it next starts). The sender never gets its own reminder;
  *   - Connection RPC endpoints used by the browser settings page:
  *       POST /api/dsh-bulletin-board/{list,create,read,bind,unbind,remove}
  *
- * There is no message store, no file watcher and no cursor.
+ * There is no message store, no file watcher and no read cursor.
  *
  * @module dsh-bulletin-board
  */
 
-import { BoardError, BoardStore, buildNoticeMessage, resolveDshHome } from './lib/core.js'
+import { BoardError, BoardStore, buildNoticeMessage, buildReminderMessage, resolveDshHome } from './lib/core.js'
 import { createBulletinBoardTools } from './lib/tools.js'
 
 export const name = 'dsh-bulletin-board'
@@ -85,13 +89,16 @@ function createRpcFetchHandler(expectedMethod, handle) {
 /**
  * Mount the bulletin-board Host plugin.
  * @param {any} ctx - plugin context.
- * @param {{homeDir?: string}} [config] - optional row config (defaults to $DSH_HOME / ~/.dsh).
+ * @param {{homeDir?: string, wakeOnPost?: boolean}} [config] - row config; `homeDir` defaults
+ *   to $DSH_HOME / ~/.dsh, `wakeOnPost` defaults to true (idle live members are woken with
+ *   `followup`; set false to only inject the reminder as inbox context).
  */
 export function apply(ctx, config) {
   const homeDir = typeof config?.homeDir === 'string' && config.homeDir.trim() !== ''
     ? config.homeDir
     : resolveDshHome(process.env)
   const store = new BoardStore(homeDir)
+  const wakeOnPost = config?.wakeOnPost !== false
   const log = typeof ctx.logger === 'function' ? ctx.logger('bulletin-board') : console
   const warn = (message) => {
     try {
@@ -101,21 +108,39 @@ export function apply(ctx, config) {
     }
   }
 
+  /** @param {string} sessionId - session id. @returns {any | undefined} the live agent. */
+  function liveAgent(sessionId) {
+    try {
+      return typeof ctx.agents?.get === 'function' ? ctx.agents.get(sessionId) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   /**
-   * Deliver every pending notice for one session by injecting it into the
-   * live agent's inbox. `inject` does not wake an idle agent: the notice waits
-   * until the session's next turn, which is the agreed pull model.
+   * Hand one reminder to a live session. With the default `wakeOnPost: true`
+   * this is `agent.followup`: an idle session starts a turn for the reminder
+   * (injecting context alone would wait for the user to wake it). With
+   * `wakeOnPost: false` the reminder is only injected into the inbox.
+   * @param {any} agent - live agent.
+   * @param {any} message - reminder user message.
+   */
+  function sendReminder(agent, message) {
+    if (wakeOnPost && typeof agent.followup === 'function') agent.followup(message)
+    else agent.inject(message)
+  }
+
+  /**
+   * Deliver everything pending for one session that just became live: join
+   * notices go into the inbox (as before), while post reminders wake the
+   * session with `followup` so an idle-but-now-open session acts on them.
    * @param {string} sessionId - bound session id.
-   * @returns {number} number of notices injected now.
+   * @returns {number} number of messages handed to the agent now.
    */
   function deliverPending(sessionId) {
-    let agent
-    try {
-      agent = typeof ctx.agents?.get === 'function' ? ctx.agents.get(sessionId) : undefined
-    } catch {
-      agent = undefined
-    }
+    const agent = liveAgent(sessionId)
     if (agent === undefined || agent === null) return 0
+    let delivered = 0
 
     let pending
     try {
@@ -124,8 +149,6 @@ export function apply(ctx, config) {
       warn(`[bulletin-board] cannot read state while delivering to ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
       return 0
     }
-
-    let delivered = 0
     for (const { board } of pending) {
       try {
         agent.inject(buildNoticeMessage(board))
@@ -135,7 +158,70 @@ export function apply(ctx, config) {
         warn(`[bulletin-board] failed to deliver notice "${board.title}" to ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
+
+    let reminders
+    try {
+      reminders = store.pendingNoticesFor(sessionId)
+    } catch (error) {
+      warn(`[bulletin-board] cannot read pending reminders for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+      return delivered
+    }
+    for (const { board, count } of reminders) {
+      try {
+        sendReminder(agent, buildReminderMessage(board, { count }))
+        store.clearPending(board.id, sessionId)
+        delivered += 1
+      } catch (error) {
+        warn(`[bulletin-board] failed to deliver ${count} pending reminder(s) for "${board.title}" to ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     return delivered
+  }
+
+  /**
+   * Remind every other announced member after a post. The sender never gets a
+   * reminder for its own message. Live members get one now (woken by default);
+   * offline members get a pending count delivered when they next start.
+   * A reminder failure must never fail the post itself.
+   * @param {string} boardId - board that gained the message.
+   * @param {string} senderSessionId - author session id.
+   */
+  function notifyPost(boardId, senderSessionId) {
+    let board
+    try {
+      board = store.get(boardId)
+    } catch (error) {
+      warn(`[bulletin-board] cannot load board ${boardId} for reminders: ${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+    /** @type {string[]} */
+    const delivered = []
+    /** @type {string[]} */
+    const queued = []
+    for (const member of board.members) {
+      if (member.sessionId === senderSessionId) continue
+      // Members that never received their join notice have not really joined
+      // yet; the join notice will bring them up to speed when they next start.
+      if (member.announced !== true) continue
+      const agent = liveAgent(member.sessionId)
+      if (agent === undefined || agent === null) {
+        queued.push(member.sessionId)
+        continue
+      }
+      try {
+        sendReminder(agent, buildReminderMessage(board, { senderSessionId }))
+        delivered.push(member.sessionId)
+      } catch (error) {
+        warn(`[bulletin-board] failed to remind ${member.sessionId} about "${board.title}": ${error instanceof Error ? error.message : String(error)}`)
+        queued.push(member.sessionId)
+      }
+    }
+    if (delivered.length === 0 && queued.length === 0) return
+    try {
+      store.notePostDelivery(board.id, { delivered, queued })
+    } catch (error) {
+      warn(`[bulletin-board] cannot record reminder state for "${board.title}": ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   // A session that was offline when bound gets its pending notice when it next
@@ -242,7 +328,9 @@ export function apply(ctx, config) {
 
   // Model-facing board tools. `ctx.tools.register` attaches each disposer to
   // this plugin's context, so unloading the plugin removes them again.
-  for (const tool of createBulletinBoardTools(store)) ctx.tools.register(tool)
+  for (const tool of createBulletinBoardTools(store, {
+    onPost: ({ board, senderSessionId }) => notifyPost(board.id, senderSessionId),
+  })) ctx.tools.register(tool)
 
   ctx.inject(['connection'], (subCtx) => {
     const connection = subCtx.connection ?? subCtx.get?.('connection')

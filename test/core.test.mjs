@@ -8,6 +8,8 @@ import {
   BoardStore,
   buildNotice,
   buildNoticeMessage,
+  buildReminder,
+  buildReminderMessage,
   MAX_MESSAGE_CHARS,
   normalizeSessionIds,
   resolveDshHome,
@@ -198,6 +200,29 @@ test('boardLines recreates a missing board file with its title header', (t) => {
   assert.equal(existsSync(board.path), true)
 })
 
+test('post reminder bookkeeping coalesces per member, persists and clears on delivery', (t) => {
+  const { home, store } = tempStore(t)
+  const { board } = store.create({ title: '提醒板', sessionIds: ['session-a', 'session-b'] })
+
+  assert.equal(store.notePostDelivery(board.id, { queued: ['session-b'] }), true)
+  store.notePostDelivery(board.id, { queued: ['session-b'] })
+  store.notePostDelivery(board.id, { queued: ['session-b'] })
+  assert.deepEqual(store.pendingNoticesFor('session-a'), [])
+  assert.deepEqual(store.pendingNoticesFor('session-b').map(entry => entry.count), [3])
+  assert.equal(store.pendingNoticesFor('session-b')[0].board.id, board.id)
+  assert.equal(new BoardStore(home).pendingNoticesFor('session-b')[0].count, 3)
+
+  assert.equal(store.clearPending(board.id, 'session-b'), true)
+  assert.equal(store.clearPending(board.id, 'session-b'), false)
+  assert.deepEqual(store.pendingNoticesFor('session-b'), [])
+
+  store.notePostDelivery(board.id, { queued: ['session-b'] })
+  assert.equal(store.notePostDelivery(board.id, { delivered: ['session-b', 'session-unknown'] }), true)
+  assert.deepEqual(store.pendingNoticesFor('session-b'), [])
+  assert.equal(store.notePostDelivery(board.id, { delivered: ['session-unknown'] }), false)
+  assert.equal(store.notePostDelivery('board-00000000', { queued: ['session-b'] }), false)
+})
+
 test('resolveDshHome honours DSH_HOME and otherwise falls back to ~/.dsh', () => {
   assert.equal(resolveDshHome({ DSH_HOME: ' /tmp/dsh-home ' }), '/tmp/dsh-home')
   assert.ok(resolveDshHome({}).endsWith('/.dsh'))
@@ -217,7 +242,7 @@ test('the join notice opens with the board name and carries the tool hints, with
   assert.ok(notice.includes('会话 ID 和时间戳由系统自动写入'))
   assert.ok(notice.includes('board 参数'))
   assert.ok(notice.includes('不必每条都回'))
-  assert.ok(notice.includes('发消息不会唤醒其他会话'))
+  assert.ok(notice.includes('其他成员会收到新消息提醒'))
   assert.ok(!notice.includes(board.path))
   assert.ok(!notice.includes('$DSH_SESSION_ID'))
   assert.ok(!notice.includes('## '))
@@ -240,20 +265,48 @@ test('the injected message is a user message stamped with this plugin source', (
   assert.equal(message.source.summary, '你已加入公告栏「前端讨论」')
 })
 
+test('the reminder names the board and the sender (or pending count), and asks for a read', (t) => {
+  const { store } = tempStore(t)
+  const { board } = store.create({ title: '前端讨论' })
+
+  const live = buildReminder(board, { senderSessionId: 'session-a' })
+  assert.ok(live.includes('公告栏「前端讨论」有新消息'))
+  assert.ok(live.includes('来自会话 session-a'))
+  assert.ok(live.includes('bulletin_board_read'))
+  assert.ok(live.includes('board 填「前端讨论」'))
+  assert.ok(live.includes('不必每条都回'))
+  assert.ok(!live.includes(board.path))
+
+  const queued = buildReminder(board, { count: 3 })
+  assert.ok(queued.includes('公告栏「前端讨论」有新消息（3 条）'))
+
+  const message = buildReminderMessage(board, { senderSessionId: 'session-a' })
+  assert.equal(message.role, 'user')
+  assert.equal(message.content[0].text, live)
+  assert.equal(message.source.kind, 'dsh-bulletin-board')
+  assert.equal(message.source.form, 'notice')
+  assert.equal(message.source.summary, '公告栏「前端讨论」有新消息')
+})
+
 // ── Host integration with a fake context ─────────────────────────────────────
 
-function makeAgent(id) {
+function makeAgent(id, status = 'idle') {
   return {
     id,
+    status,
     injected: [],
+    followedUp: [],
     inject(message) {
       this.injected.push(message)
+    },
+    followup(message) {
+      this.followedUp.push(message)
     },
   }
 }
 
 /** Mount index.js against a minimal fake ctx and return its live registrations. */
-function setupHost(t) {
+function setupHost(t, config = {}) {
   const home = mkdtempSync(join(tmpdir(), 'dsh-bulletin-board-host-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const agents = new Map()
@@ -295,7 +348,7 @@ function setupHost(t) {
     },
     connection,
   }
-  apply(ctx, { homeDir: home })
+  apply(ctx, { homeDir: home, ...config })
   return { home, agents, listeners, routes, tools, warnings }
 }
 
@@ -580,4 +633,127 @@ test('host RPC rejects a duplicate board title', async (t) => {
   const duplicate = await callRpc(host.routes, 'create', { title: ' 同名板 ' })
   assert.equal(duplicate.ok, false)
   assert.equal(duplicate.error.code, 'title-taken')
+})
+
+// ── new-message reminders ────────────────────────────────────────────────────
+
+test('posting wakes other live members with a reminder (followup) and never the sender', async (t) => {
+  const host = setupHost(t)
+  const a = makeAgent('session-a')
+  const b = makeAgent('session-b')
+  const c = makeAgent('session-c')
+  host.agents.set('session-a', a)
+  host.agents.set('session-b', b)
+  host.agents.set('session-c', c)
+
+  const created = await callRpc(host.routes, 'create', { title: '提醒测试', sessionIds: ['session-a', 'session-b', 'session-c'] })
+  assert.equal(created.ok, true)
+  // Join notices went through inject at bind time.
+  assert.equal(a.injected.length, 1)
+  assert.equal(b.injected.length, 1)
+  assert.equal(c.injected.length, 1)
+
+  const post = toolOf(host, 'bulletin_board_post')
+  const sent = post.execute({ content: '大家好' }, { agent: a })
+
+  assert.equal(a.injected.length, 1)
+  assert.equal(a.followedUp.length, 0)
+  assert.equal(b.injected.length, 1)
+  assert.equal(b.followedUp.length, 1)
+  assert.equal(c.injected.length, 1)
+  assert.equal(c.followedUp.length, 1)
+
+  const reminder = b.followedUp[0]
+  assert.equal(reminder.role, 'user')
+  assert.equal(reminder.source.kind, 'dsh-bulletin-board')
+  assert.equal(reminder.source.form, 'notice')
+  assert.ok(reminder.content[0].text.includes('公告栏「提醒测试」有新消息'))
+  assert.ok(reminder.content[0].text.includes('来自会话 session-a'))
+  assert.ok(reminder.content[0].text.includes('bulletin_board_read'))
+
+  const read = toolOf(host, 'bulletin_board_read')
+  const got = read.execute({}, { agent: b })
+  assert.ok(got.lines.some(line => line.text === `## session-a @ ${sent.timestamp}`))
+})
+
+test('offline members get one coalesced reminder (wake) when they next start', async (t) => {
+  const host = setupHost(t)
+  const a = makeAgent('session-a')
+  host.agents.set('session-a', a)
+  await callRpc(host.routes, 'create', { title: '离线提醒', sessionIds: ['session-a', 'session-b'] })
+
+  // First activation delivers the join notice; then the session goes offline again.
+  const b1 = makeAgent('session-b')
+  host.agents.set('session-b', b1)
+  host.listeners.get('agent/created')({ agent: b1, source: 'fresh' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(b1.injected.length, 1)
+  assert.ok(b1.injected[0].content[0].text.startsWith('你已加入公告栏「离线提醒」'))
+  assert.equal(b1.followedUp.length, 0)
+  host.agents.delete('session-b')
+
+  const post = toolOf(host, 'bulletin_board_post')
+  post.execute({ content: '第一条' }, { agent: a })
+  post.execute({ content: '第二条' }, { agent: a })
+  assert.equal(a.followedUp.length, 0)
+
+  const listed = await callRpc(host.routes, 'list', {})
+  const member = listed.value.boards[0].members.find(entry => entry.sessionId === 'session-b')
+  assert.equal(member.pending, 2)
+
+  const b2 = makeAgent('session-b')
+  host.agents.set('session-b', b2)
+  host.listeners.get('agent/created')({ agent: b2, source: 'resume' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(b2.injected.length, 0)
+  assert.equal(b2.followedUp.length, 1)
+  assert.ok(b2.followedUp[0].content[0].text.includes('公告栏「离线提醒」有新消息（2 条）'))
+  const cleared = await callRpc(host.routes, 'list', {})
+  const after = cleared.value.boards[0].members.find(entry => entry.sessionId === 'session-b')
+  assert.equal(after.pending, undefined)
+
+  // A later resume does not repeat the reminder.
+  host.listeners.get('agent/created')({ agent: b2, source: 'resume' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(b2.followedUp.length, 1)
+})
+
+test('wakeOnPost: false only injects reminders into live inboxes', async (t) => {
+  const host = setupHost(t, { wakeOnPost: false })
+  const a = makeAgent('session-a')
+  const b = makeAgent('session-b')
+  host.agents.set('session-a', a)
+  host.agents.set('session-b', b)
+  await callRpc(host.routes, 'create', { title: '静默提醒', sessionIds: ['session-a', 'session-b'] })
+
+  const post = toolOf(host, 'bulletin_board_post')
+  post.execute({ content: 'hello' }, { agent: a })
+
+  assert.equal(a.followedUp.length, 0)
+  assert.equal(b.followedUp.length, 0)
+  assert.equal(b.injected.length, 2)
+  assert.ok(b.injected[1].content[0].text.includes('公告栏「静默提醒」有新消息'))
+})
+
+test('members that have not received their join notice are not queued for post reminders', async (t) => {
+  const host = setupHost(t)
+  const a = makeAgent('session-a')
+  host.agents.set('session-a', a)
+  await callRpc(host.routes, 'create', { title: '未加入', sessionIds: ['session-a', 'session-fresh'] })
+
+  const post = toolOf(host, 'bulletin_board_post')
+  post.execute({ content: 'hi' }, { agent: a })
+
+  const listed = await callRpc(host.routes, 'list', {})
+  const fresh = listed.value.boards[0].members.find(entry => entry.sessionId === 'session-fresh')
+  assert.equal(fresh.announced, false)
+  assert.equal(fresh.pending, undefined)
+
+  const freshAgent = makeAgent('session-fresh')
+  host.agents.set('session-fresh', freshAgent)
+  host.listeners.get('agent/created')({ agent: freshAgent, source: 'fresh' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  assert.equal(freshAgent.injected.length, 1)
+  assert.ok(freshAgent.injected[0].content[0].text.startsWith('你已加入公告栏「未加入」'))
+  assert.equal(freshAgent.followedUp.length, 0)
 })

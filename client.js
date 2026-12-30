@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: '公告栏',
       title: '公告栏',
-      intro: '每个公告栏是一份共享文本。把会话绑定进来，它们会各收到一条加入通知（「你已加入公告栏「…」」+ 工具用法提示），之后用 bulletin_board_read / bulletin_board_post 工具读写公告栏。',
+      intro: '每个公告栏是一份共享文本。把会话绑定进来，它们会各收到一条加入通知（「你已加入公告栏「…」」+ 工具用法提示），之后用 bulletin_board_read / bulletin_board_post 工具读写公告栏；有人发帖时，其他成员会收到新消息提醒。',
       refreshList: '刷新列表',
       newLabel: '公告栏标题',
       newPlaceholder: '新公告栏标题，比如：前端讨论',
@@ -38,6 +38,8 @@ window.__ModuleLoader__.load({
       pending: '通知还没投递：等这个会话下次启动时会自动补上。',
       notifiedShort: '已投递',
       pendingShort: '待投递',
+      pendingReminders: '{count} 条待提醒',
+      pendingRemindersTitle: '有 {count} 条新消息提醒，等它下次启动时投递。',
       unbindNamed: '把 {name} 从公告栏移除',
       bind: '绑定会话',
       bindClose: '收起',
@@ -75,7 +77,7 @@ window.__ModuleLoader__.load({
     const en = {
       nav: 'Bulletin boards',
       title: 'Bulletin boards',
-      intro: 'Each board is shared text. Bind sessions to it: each one receives a join notice (“你已加入公告栏「…」” plus tool hints) and then reads and posts through the bulletin_board_read / bulletin_board_post tools.',
+      intro: 'Each board is shared text. Bind sessions to it: each one receives a join notice (“你已加入公告栏「…」” plus tool hints) and then reads and posts through the bulletin_board_read / bulletin_board_post tools; a post reminds the other members.',
       refreshList: 'Refresh list',
       newLabel: 'Board title',
       newPlaceholder: 'New board title, e.g. Frontend discussion',
@@ -92,6 +94,8 @@ window.__ModuleLoader__.load({
       pending: 'Not delivered yet: the notice is injected when this session next starts.',
       notifiedShort: 'delivered',
       pendingShort: 'pending',
+      pendingReminders: '{count} pending',
+      pendingRemindersTitle: '{count} new-message reminder(s) will be delivered when this session next starts.',
       unbindNamed: 'Remove {name} from the board',
       bind: 'Bind sessions',
       bindClose: 'Close',
@@ -471,14 +475,26 @@ window.__ModuleLoader__.load({
 
         function memberChip(board, member) {
           const name = labelOf(member.sessionId)
+          const pendingCount = Number.isInteger(member.pending) && member.pending > 0 ? member.pending : 0
+          const joined = member.announced === true
+          const chipTitle = !joined
+            ? t('pending')
+            : pendingCount > 0
+              ? t('pendingRemindersTitle', { count: pendingCount })
+              : t('notified')
+          const stateLabel = !joined
+            ? t('pendingShort')
+            : pendingCount > 0
+              ? t('pendingReminders', { count: pendingCount })
+              : t('notifiedShort')
           return h('span', {
             key: member.sessionId,
             className: 'dshbb-chip',
-            title: member.announced ? t('notified') : t('pending'),
+            title: chipTitle,
           },
-            h('span', { className: member.announced ? 'dshbb-dot dshbb-dot-ok' : 'dshbb-dot' }),
+            h('span', { className: joined && pendingCount === 0 ? 'dshbb-dot dshbb-dot-ok' : 'dshbb-dot' }),
             h('span', { className: 'dshbb-chip-label' }, name),
-            h('span', { className: 'dshbb-chip-state' }, member.announced ? t('notifiedShort') : t('pendingShort')),
+            h('span', { className: 'dshbb-chip-state' }, stateLabel),
             h('button', {
               type: 'button',
               className: 'dshbb-chip-x',
