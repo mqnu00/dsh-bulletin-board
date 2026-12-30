@@ -150,7 +150,9 @@ test('client registers the bulletin-board settings section and its locales', () 
     'titleRequired', 'titleTooLong', 'errSessionIds', 'errSessionId', 'errBoardId',
     'errBoardNotFound', 'errTooManyMembers', 'errStateCorrupt', 'errTitleTaken', 'errRpcUnavailable',
   ]
-  for (const key of [...usedKeys, ...errorKeys]) {
+  // Section labels are looked up dynamically from parseMessageSections().
+  const sectionKeys = ['secStatus', 'secFiles', 'secTests', 'secQuestions']
+  for (const key of [...usedKeys, ...errorKeys, ...sectionKeys]) {
     assert.ok(key in registeredLocale.dicts.zh, `zh dictionary is missing ${key}`)
     assert.ok(key in registeredLocale.dicts.en, `en dictionary is missing ${key}`)
   }
@@ -169,4 +171,55 @@ test('client registers the bulletin-board settings section and its locales', () 
     if (typeof effect.dispose === 'function') effect.dispose()
   }
   assert.equal(styles[0].removed, true)
+})
+
+test('client parses board files into messages and recognizes the fixed four sections', () => {
+  const { api } = loadClient()
+  assert.ok(api.__test, 'client should expose its pure parsers for tests')
+  const { parseBoardContent, parseMessageSections } = api.__test
+
+  const legacy = parseBoardContent(
+    '# 板\n\n## session-a @ 2026-12-30T02:00:00.000Z\n第一行\n第二行\n\n'
+    + '## session-b @ 2026-12-30T03:00:00.000Z\n旧格式消息\n',
+  )
+  // Objects created inside the vm context carry that realm's prototypes.
+  const plain = value => JSON.parse(JSON.stringify(value))
+  assert.equal(legacy.preamble, '')
+  assert.deepEqual(plain(legacy.messages), [
+    { sessionId: 'session-a', timestamp: '2026-12-30T02:00:00.000Z', body: '第一行\n第二行' },
+    { sessionId: 'session-b', timestamp: '2026-12-30T03:00:00.000Z', body: '旧格式消息' },
+  ])
+
+  const withPreamble = parseBoardContent('# 板\n\n手写说明\n\n## session-a @ 2026-12-30T02:00:00.000Z\n正文\n')
+  assert.equal(withPreamble.preamble, '手写说明')
+  assert.equal(withPreamble.messages.length, 1)
+
+  const truncated = parseBoardContent('…被截断的前半段\n\n## session-a @ 2026-12-30T02:00:00.000Z\n正文\n')
+  assert.equal(truncated.preamble, '…被截断的前半段')
+
+  assert.deepEqual(plain(parseBoardContent('# 板\n')), { preamble: '', messages: [] })
+  assert.deepEqual(plain(parseBoardContent('')), { preamble: '', messages: [] })
+
+  const structured = '### 状态\n完成\n\n### 改动文件\n- a.ts\n\n### 测试\n无\n\n### 待决问题\n- 发版？'
+  assert.deepEqual(plain(parseMessageSections(structured)), [
+    { key: 'status', title: '状态', labelKey: 'secStatus', body: '完成' },
+    { key: 'files', title: '改动文件', labelKey: 'secFiles', body: '- a.ts' },
+    { key: 'tests', title: '测试', labelKey: 'secTests', body: '无' },
+    { key: 'questions', title: '待决问题', labelKey: 'secQuestions', body: '- 发版？' },
+  ])
+
+  // Legacy posts, partial structures and content before the first heading
+  // stay free-form so nothing is hidden by a partial parse.
+  assert.equal(parseMessageSections('旧格式正文'), null)
+  assert.equal(parseMessageSections('### 状态\n完成'), null)
+  assert.equal(parseMessageSections('前缀\n\n### 状态\n完成\n\n### 改动文件\n无\n\n### 测试\n无\n\n### 待决问题\n无'), null)
+
+  // Reordered sections are returned in the canonical order.
+  const reordered = '### 测试\n通过\n\n### 状态\n完成\n\n### 改动文件\n无\n\n### 待决问题\n无'
+  assert.deepEqual(plain(parseMessageSections(reordered).map(section => [section.key, section.body])), [
+    ['status', '完成'],
+    ['files', '无'],
+    ['tests', '通过'],
+    ['questions', '无'],
+  ])
 })

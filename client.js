@@ -3,12 +3,13 @@
  *
  * Registers one `settings.section` page ("公告栏" / "Bulletin boards"):
  * create a board (one Markdown file), bind/unbind sessions (each newly bound
- * session gets one injected notice), inspect the file content, delete a board.
- * All state lives on the Host; this module talks to it through the Connection
- * RPC endpoints registered by `index.js`.
+ * session gets one injected notice), view the board as per-session Markdown
+ * message cards, delete a board. All state lives on the Host; this module
+ * talks to it through the Connection RPC endpoints registered by `index.js`.
  *
- * Plain `window.__ModuleLoader__.load` module (no build step), React from the
- * browser module table, styles injected as one scoped <style> element.
+ * Plain `window.__ModuleLoader__.load` module (no build step), React and the
+ * shell's MarkdownText primitive from the browser module table, styles
+ * injected as one scoped <style> element.
  */
 window.__ModuleLoader__.load({
   id: 'dsh-bulletin-board',
@@ -18,10 +19,20 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useMemo, useState } = React
     const NS = 'dsh-bulletin-board'
 
+    // The shell seeds its markdown renderer as a platform module. Keep the
+    // page usable (plain-text fallback) when it is unavailable, e.g. in tests.
+    let MarkdownText = null
+    try {
+      const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
+      if (primitives && primitives.MarkdownText) MarkdownText = primitives.MarkdownText
+    } catch {
+      MarkdownText = null
+    }
+
     const zh = {
       nav: '公告栏',
       title: '公告栏',
-      intro: '每个公告栏是一份共享文本。把会话绑定进来，它们会各收到一条加入通知（「你已加入公告栏「…」」+ 工具用法提示），之后用 bulletin_board_read / bulletin_board_post 工具读写公告栏；有人发帖时，其他成员会收到新消息提醒。',
+      intro: '每个公告栏是一份共享文本。把会话绑定进来，它们会各收到一条加入通知（「你已加入公告栏「…」」+ 工具用法提示），之后用 bulletin_board_read / bulletin_board_post 工具读写公告栏；发帖按「状态 / 改动文件 / 测试 / 待决问题」四段记录，这里按会话和时间分卡片展示，正文按 Markdown 渲染。有人发帖时，其他成员会收到新消息提醒。',
       refreshList: '刷新列表',
       newLabel: '公告栏标题',
       newPlaceholder: '新公告栏标题，比如：前端讨论',
@@ -40,6 +51,22 @@ window.__ModuleLoader__.load({
       pendingShort: '待投递',
       pendingReminders: '{count} 条待提醒',
       pendingRemindersTitle: '有 {count} 条新消息提醒，等它下次启动时投递。',
+      messagesCount: '{count} 条消息',
+      orderNewest: '最新在前',
+      orderOldest: '最早在前',
+      orderToggle: '点击切换消息顺序',
+      msgPreamble: '文件开头',
+      none: '无',
+      secStatus: '状态',
+      secFiles: '改动文件',
+      secTests: '测试',
+      secQuestions: '待决问题',
+      mdCopy: '复制',
+      mdCopied: '已复制',
+      mdCode: '代码块',
+      mdWrap: '自动换行',
+      mdUnwrap: '取消自动换行',
+      mdFootnotes: '脚注',
       unbindNamed: '把 {name} 从公告栏移除',
       bind: '绑定会话',
       bindClose: '收起',
@@ -77,7 +104,7 @@ window.__ModuleLoader__.load({
     const en = {
       nav: 'Bulletin boards',
       title: 'Bulletin boards',
-      intro: 'Each board is shared text. Bind sessions to it: each one receives a join notice (“你已加入公告栏「…」” plus tool hints) and then reads and posts through the bulletin_board_read / bulletin_board_post tools; a post reminds the other members.',
+      intro: 'Each board is shared text. Bind sessions to it: each one receives a join notice (“你已加入公告栏「…」” plus tool hints) and then reads and posts through the bulletin_board_read / bulletin_board_post tools. Posts follow four fixed sections (status / files changed / tests / open questions); this page shows them as cards per session and time, with Markdown-rendered bodies. A post reminds the other members.',
       refreshList: 'Refresh list',
       newLabel: 'Board title',
       newPlaceholder: 'New board title, e.g. Frontend discussion',
@@ -96,6 +123,22 @@ window.__ModuleLoader__.load({
       pendingShort: 'pending',
       pendingReminders: '{count} pending',
       pendingRemindersTitle: '{count} new-message reminder(s) will be delivered when this session next starts.',
+      messagesCount: '{count} message(s)',
+      orderNewest: 'Newest first',
+      orderOldest: 'Oldest first',
+      orderToggle: 'Toggle message order',
+      msgPreamble: 'Top of file',
+      none: 'None',
+      secStatus: 'Status',
+      secFiles: 'Files changed',
+      secTests: 'Tests',
+      secQuestions: 'Open questions',
+      mdCopy: 'Copy',
+      mdCopied: 'Copied',
+      mdCode: 'Code block',
+      mdWrap: 'Wrap lines',
+      mdUnwrap: 'Unwrap lines',
+      mdFootnotes: 'Footnotes',
       unbindNamed: 'Remove {name} from the board',
       bind: 'Bind sessions',
       bindClose: 'Close',
@@ -192,8 +235,18 @@ window.__ModuleLoader__.load({
       '.dshbb-tag { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10.5px; background: color-mix(in srgb, currentColor 10%, transparent); }',
       '.dshbb-picker-foot { display: flex; justify-content: flex-end; gap: 8px; }',
       '.dshbb-content { display: flex; flex-direction: column; gap: 6px; }',
-      '.dshbb-content-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }',
-      '.dshbb-pre { margin: 0; padding: 10px; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; border-radius: 8px; background: color-mix(in srgb, currentColor 5%, transparent); border: 1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 12%, transparent)); }',
+      '.dshbb-content-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }',
+      '.dshbb-messages { display: flex; flex-direction: column; gap: 8px; max-height: 460px; overflow-y: auto; padding-right: 2px; }',
+      '.dshbb-msg { flex: none; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l1, color-mix(in srgb, currentColor 12%, transparent)); border-radius: 10px; background: var(--dsw-alias-bg-layer-2, color-mix(in srgb, currentColor 2.5%, transparent)); }',
+      '.dshbb-msg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }',
+      '.dshbb-msg-sender { min-width: 0; font-size: 12.5px; font-weight: 650; overflow-wrap: anywhere; }',
+      '.dshbb-msg-time { flex: none; font-size: 11px; white-space: nowrap; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 65%, transparent)); }',
+      '.dshbb-msg-body { min-width: 0; padding-top: 6px; }',
+      '.dshbb-msg-section { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; align-items: start; margin-top: 7px; padding-top: 7px; border-top: 1px dashed color-mix(in srgb, currentColor 12%, transparent); }',
+      '.dshbb-msg-label { padding-top: 2px; font-size: 11px; font-weight: 650; line-height: 1.4; white-space: nowrap; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 65%, transparent)); }',
+      '.dshbb-md { min-width: 0; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }',
+      '.dshbb-md-fallback { margin: 0; white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; }',
+      '.dshbb-none { font-size: 12px; color: var(--dsw-alias-label-secondary, color-mix(in srgb, currentColor 60%, transparent)); }',
       '.dshbb-confirm { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary, #d92d20) 30%, transparent); background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d92d20) 7%, transparent); }',
     ].join('\n')
 
@@ -220,6 +273,88 @@ window.__ModuleLoader__.load({
       if (value < 1024) return `${value} B`
       if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
       return `${(value / 1024 / 1024).toFixed(1)} MB`
+    }
+
+    // The fixed four sections written by `bulletin_board_post` (see
+    // lib/core.js formatPostBody). Legacy free-form messages still render as
+    // one Markdown body.
+    const SECTION_DEFS = [
+      { title: '状态', key: 'status', labelKey: 'secStatus' },
+      { title: '改动文件', key: 'files', labelKey: 'secFiles' },
+      { title: '测试', key: 'tests', labelKey: 'secTests' },
+      { title: '待决问题', key: 'questions', labelKey: 'secQuestions' },
+    ]
+
+    // `## <session id> @ <timestamp>` is the header written by appendMessage.
+    const MESSAGE_HEADER_RE = /^##\s+(\S+)\s+@\s+(\S+)\s*$/
+
+    /**
+     * Split one board file into its optional unlabelled preamble and the
+     * messages written by appendMessage. Never throws on hand-edited content.
+     */
+    function parseBoardContent(content) {
+      const text = typeof content === 'string' ? content.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n') : ''
+      const preambleLines = []
+      const messages = []
+      let current = null
+      for (const line of text.split('\n')) {
+        const match = MESSAGE_HEADER_RE.exec(line)
+        if (match) {
+          current = { sessionId: match[1], timestamp: match[2], bodyLines: [] }
+          messages.push(current)
+        } else if (current) {
+          current.bodyLines.push(line)
+        } else {
+          preambleLines.push(line)
+        }
+      }
+      const preamble = preambleLines
+        .join('\n')
+        .replace(/^\s*#\s+[^\n]*\n?/, '')
+        .trim()
+      return {
+        preamble,
+        messages: messages.map(message => ({
+          sessionId: message.sessionId,
+          timestamp: message.timestamp,
+          body: message.bodyLines.join('\n').trim(),
+        })),
+      }
+    }
+
+    /**
+     * Recognize the fixed four-section body. Returns sections in canonical
+     * order when all four headings are present with no leading content;
+     * anything else is treated as a legacy free-form message (null).
+     */
+    function parseMessageSections(body) {
+      if (typeof body !== 'string' || body.trim() === '') return null
+      const lines = body.replace(/\r\n?/g, '\n').split('\n')
+      const found = new Map()
+      let currentKey = null
+      let currentLines = null
+      for (const line of lines) {
+        const heading = /^###\s+(.+?)\s*$/.exec(line)
+        const def = heading ? SECTION_DEFS.find(item => item.title === heading[1]) : undefined
+        if (def) {
+          currentKey = def.key
+          currentLines = []
+          found.set(currentKey, currentLines)
+          continue
+        }
+        if (currentKey === null) {
+          if (line.trim() !== '') return null
+          continue
+        }
+        currentLines.push(line)
+      }
+      if (found.size !== SECTION_DEFS.length) return null
+      return SECTION_DEFS.map(def => ({
+        key: def.key,
+        title: def.title,
+        labelKey: def.labelKey,
+        body: (found.get(def.key) || []).join('\n').trim(),
+      }))
     }
 
     // Service dependencies: slots + locale + connection (RPC) + sessions (picker list).
@@ -301,6 +436,7 @@ window.__ModuleLoader__.load({
         const [sessionsSnap, setSessionsSnap] = useState(() => readSessionList())
         const [openContent, setOpenContent] = useState([])
         const [contents, setContents] = useState({})
+        const [oldestFirst, setOldestFirst] = useState(false)
         const [picker, setPicker] = useState('')
         const [filter, setFilter] = useState('')
         const [picks, setPicks] = useState([])
@@ -551,24 +687,104 @@ window.__ModuleLoader__.load({
           )
         }
 
+        const markdownLabels = {
+          code: {
+            copyLabel: t('mdCopy'),
+            copiedLabel: t('mdCopied'),
+            toolbarLabels: {
+              codeLabel: t('mdCode'),
+              wrapLabel: t('mdWrap'),
+              unwrapLabel: t('mdUnwrap'),
+            },
+          },
+          footnotes: t('mdFootnotes'),
+        }
+
+        function renderMarkdown(text, key) {
+          if (MarkdownText) {
+            return h('div', { key, className: 'dshbb-md' },
+              h(MarkdownText, { text, labels: markdownLabels, variant: 'compact' }))
+          }
+          return h('pre', { key, className: 'dshbb-md dshbb-md-fallback' }, text)
+        }
+
+        function renderMessageBody(body) {
+          const sections = parseMessageSections(body)
+          if (sections === null) {
+            return h('div', { className: 'dshbb-msg-body' }, renderMarkdown(body === '' ? t('none') : body))
+          }
+          return h('div', { className: 'dshbb-msg-body' }, sections.map(section => {
+            const empty = section.body === '' || section.body === '无' || section.body === 'None'
+            return h('div', { key: section.key, className: 'dshbb-msg-section' },
+              h('div', { className: 'dshbb-msg-label' }, t(section.labelKey)),
+              empty ? h('span', { className: 'dshbb-none' }, t('none')) : renderMarkdown(section.body, section.key),
+            )
+          }))
+        }
+
+        function renderMessage(message, index) {
+          return h('article', {
+            key: `${message.timestamp}-${index}`,
+            className: 'dshbb-msg',
+          },
+            h('div', { className: 'dshbb-msg-head' },
+              h('span', { className: 'dshbb-msg-sender', title: message.sessionId }, labelOf(message.sessionId)),
+              message.timestamp === '' ? null : h('span', { className: 'dshbb-msg-time' }, formatTime(message.timestamp)),
+            ),
+            renderMessageBody(message.body),
+          )
+        }
+
+        function renderPreamble(text) {
+          return h('article', { key: 'preamble', className: 'dshbb-msg' },
+            h('div', { className: 'dshbb-msg-head' },
+              h('span', { className: 'dshbb-msg-sender' }, t('msgPreamble')),
+            ),
+            renderMessageBody(text),
+          )
+        }
+
         function renderContent(board) {
           const data = contents[board.id]
           const loading = busy === `content:${board.id}`
+          const parsed = data !== undefined && data.exists !== false ? parseBoardContent(data.content) : null
+          const entries = []
+          if (parsed !== null) {
+            if (parsed.preamble !== '') entries.push(renderPreamble(parsed.preamble))
+            parsed.messages.forEach((message, index) => entries.push(renderMessage(message, index)))
+          }
+          const ordered = oldestFirst ? entries : entries.slice().reverse()
+          const meta = []
+          if (data && typeof data.size === 'number') meta.push(formatBytes(data.size))
+          if (entries.length > 0) meta.push(t('messagesCount', { count: entries.length }))
+          const hasContent = data !== undefined && data.exists !== false && entries.length > 0
           return h('div', { className: 'dshbb-content' },
             h('div', { className: 'dshbb-content-head' },
-              h('span', { className: 'dshbb-muted' }, data && typeof data.size === 'number' ? formatBytes(data.size) : ''),
-              h('button', {
-                type: 'button',
-                className: 'dshbb-btn dshbb-small',
-                disabled: loading,
-                onClick: () => loadContent(board),
-              }, loading ? t('loadingContent') : t('refreshContent')),
+              h('span', { className: 'dshbb-muted' }, meta.join(' · ')),
+              h('div', { className: 'dshbb-actions' },
+                hasContent && entries.length > 1
+                  ? h('button', {
+                      type: 'button',
+                      className: 'dshbb-btn dshbb-small',
+                      title: t('orderToggle'),
+                      onClick: () => setOldestFirst(value => !value),
+                    }, oldestFirst ? t('orderOldest') : t('orderNewest'))
+                  : null,
+                h('button', {
+                  type: 'button',
+                  className: 'dshbb-btn dshbb-small',
+                  disabled: loading,
+                  onClick: () => loadContent(board),
+                }, loading ? t('loadingContent') : t('refreshContent')),
+              ),
             ),
             data === undefined
               ? h('div', { className: 'dshbb-muted' }, t('loadingContent'))
               : data.exists === false
                 ? h('div', { className: 'dshbb-error' }, t('contentMissingNamed', { path: data.path }))
-                : h('pre', { className: 'dshbb-pre' }, data.content === '' ? t('contentEmpty') : data.content),
+                : entries.length === 0
+                  ? h('div', { className: 'dshbb-muted' }, t('contentEmpty'))
+                  : h('div', { className: 'dshbb-messages' }, ordered),
             data && data.truncated
               ? h('div', { className: 'dshbb-muted' }, t('truncated', { chars: data.content.length }))
               : null,
@@ -702,6 +918,6 @@ window.__ModuleLoader__.load({
       }, BulletinBoardSection))
     }
 
-    return { inject, apply }
+    return { inject, apply, __test: { parseBoardContent, parseMessageSections } }
   },
 })

@@ -11,6 +11,7 @@ import {
   buildReminder,
   buildReminderMessage,
   MAX_MESSAGE_CHARS,
+  formatPostBody,
   normalizeSessionIds,
   resolveDshHome,
 } from '../lib/core.js'
@@ -238,7 +239,11 @@ test('the join notice opens with the board name and carries the tool hints, with
   assert.ok(notice.startsWith('你已加入公告栏「前端讨论」\n'))
   assert.ok(notice.includes('bulletin_board_read'))
   assert.ok(notice.includes('bulletin_board_post'))
-  assert.ok(notice.includes('只传 content'))
+  assert.ok(notice.includes('status'))
+  assert.ok(notice.includes('files'))
+  assert.ok(notice.includes('tests'))
+  assert.ok(notice.includes('questions'))
+  assert.ok(notice.includes('状态 / 改动文件 / 测试 / 待决问题'))
   assert.ok(notice.includes('会话 ID 和时间戳由系统自动写入'))
   assert.ok(notice.includes('board 参数'))
   assert.ok(notice.includes('不必每条都回'))
@@ -533,10 +538,56 @@ test('host registers the read and post tools with the expected schemas', (t) => 
   assert.equal(typeof read.output.render, 'function')
 
   const post = toolOf(host, 'bulletin_board_post')
-  assert.deepEqual(post.parameters.required, ['content'])
-  assert.deepEqual(Object.keys(post.parameters.properties).sort(), ['board', 'content'])
+  assert.deepEqual(post.parameters.required, ['status'])
+  assert.deepEqual(Object.keys(post.parameters.properties).sort(), ['board', 'files', 'questions', 'status', 'tests'])
   assert.equal(post.parameters.additionalProperties, false)
+  assert.equal(post.parameters.properties.status.type, 'string')
+  assert.equal(post.parameters.properties.tests.type, 'string')
+  assert.deepEqual(post.parameters.properties.files, {
+    type: 'array',
+    items: { type: 'string' },
+    description: post.parameters.properties.files.description,
+  })
+  assert.deepEqual(post.parameters.properties.questions.items, { type: 'string' })
   assert.deepEqual(post.output.schema.required, ['board', 'timestamp'])
+})
+
+test('formatPostBody always writes the four sections, using 无 for empty ones', () => {
+  assert.equal(
+    formatPostBody({
+      status: '完成移动端网格修复；采用方案 B；提交拆为 a1b2c3 与 d4e5f6。',
+      files: ['frontend/src/FileGrid.vue', 'frontend/src/FileGrid.test.ts'],
+      tests: 'FileGrid 17 例通过；eslint 通过',
+      questions: ['工具栏主题适配是否并入 v3.0.6？'],
+    }),
+    [
+      '### 状态',
+      '完成移动端网格修复；采用方案 B；提交拆为 a1b2c3 与 d4e5f6。',
+      '',
+      '### 改动文件',
+      '- frontend/src/FileGrid.vue',
+      '- frontend/src/FileGrid.test.ts',
+      '',
+      '### 测试',
+      'FileGrid 17 例通过；eslint 通过',
+      '',
+      '### 待决问题',
+      '- 工具栏主题适配是否并入 v3.0.6？',
+    ].join('\n'),
+  )
+
+  assert.equal(
+    formatPostBody({ status: '仅状态' }),
+    '### 状态\n仅状态\n\n### 改动文件\n无\n\n### 测试\n无\n\n### 待决问题\n无',
+  )
+
+  const withMultiline = formatPostBody({ status: 'x', files: ['a.ts\n补充说明'] })
+  assert.ok(withMultiline.includes('- a.ts\n  补充说明'))
+  const cleaned = formatPostBody({ status: '  状态  ', files: ['', '  a.ts  '], tests: '  ', questions: ['', '问？'] })
+  assert.ok(cleaned.startsWith('### 状态\n状态\n'))
+  assert.ok(cleaned.includes('### 改动文件\n- a.ts\n'))
+  assert.ok(cleaned.includes('### 测试\n无\n'))
+  assert.ok(cleaned.includes('### 待决问题\n- 问？'))
 })
 
 test('bulletin_board_post fills session id and timestamp; read paginates with line numbers', async (t) => {
@@ -549,29 +600,53 @@ test('bulletin_board_post fills session id and timestamp; read paginates with li
   const post = toolOf(host, 'bulletin_board_post')
   const read = toolOf(host, 'bulletin_board_read')
 
-  const sent = post.execute({ content: '大家好，第一条消息' }, { agent })
+  const sent = post.execute({ status: '大家好，第一条消息' }, { agent })
   assert.equal(sent.board, '前端讨论')
   assert.match(sent.timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
   assert.equal(
-    post.output.render({ content: '大家好，第一条消息' }, sent)[0].text,
+    post.output.render({ status: '大家好，第一条消息' }, sent)[0].text,
     `已发送到公告栏「前端讨论」（${sent.timestamp}）。`,
   )
-  assert.ok(readFileSync(board.path, 'utf8').includes(`\n## session-a @ ${sent.timestamp}\n大家好，第一条消息\n`))
+  assert.ok(readFileSync(board.path, 'utf8').includes([
+    '',
+    `## session-a @ ${sent.timestamp}`,
+    '### 状态',
+    '大家好，第一条消息',
+    '',
+    '### 改动文件',
+    '无',
+    '',
+    '### 测试',
+    '无',
+    '',
+    '### 待决问题',
+    '无',
+  ].join('\n') + '\n'))
 
   // Extra author/time fields from the caller are ignored: the host supplies both.
   const second = post.execute(
-    { content: '第二条', session_id: 'session-evil', timestamp: '1999-01-01T00:00:00.000Z' },
+    {
+      status: '第二条',
+      files: ['a.ts'],
+      tests: 'npm test 通过',
+      questions: ['要不要发版？'],
+      session_id: 'session-evil',
+      timestamp: '1999-01-01T00:00:00.000Z',
+    },
     { agent },
   )
   assert.match(second.timestamp, /^20\d\d-/)
   const raw = readFileSync(board.path, 'utf8')
+  assert.ok(raw.includes('### 改动文件\n- a.ts\n'))
+  assert.ok(raw.includes('### 测试\nnpm test 通过\n'))
+  assert.ok(raw.includes('### 待决问题\n- 要不要发版？\n'))
   assert.ok(!raw.includes('session-evil'))
   assert.ok(!raw.includes('1999-01-01'))
 
   const all = read.execute({}, { agent })
   assert.equal(all.board, '前端讨论')
   assert.equal(all.offset, 1)
-  assert.equal(all.totalLines, 7)
+  assert.equal(all.totalLines, 27)
   assert.deepEqual(all.lines.slice(0, 3).map(line => line.number), [1, 2, 3])
   assert.deepEqual(all.lines.slice(0, 3).map(line => line.text), [
     '# 前端讨论', '', `## session-a @ ${sent.timestamp}`,
@@ -580,24 +655,30 @@ test('bulletin_board_post fills session id and timestamp; read paginates with li
   assert.ok(text.includes('<board>前端讨论</board>'))
   assert.ok(text.includes('1: # 前端讨论'))
   assert.ok(text.includes(`3: ## session-a @ ${sent.timestamp}`))
-  assert.ok(text.includes('End of board - total 7 lines'))
+  assert.ok(text.includes('4: ### 状态'))
+  assert.ok(text.includes('End of board - total 27 lines'))
 
   const page = read.execute({ offset: 2, limit: 2 }, { agent })
   assert.deepEqual(page.lines.map(line => line.number), [2, 3])
   const footer = read.output.render({ offset: 2, limit: 2 }, page)[0].text
-  assert.ok(footer.includes('Showing lines 2-3 of 7'))
+  assert.ok(footer.includes('Showing lines 2-3 of 27'))
   assert.ok(footer.includes('offset=4'))
 
-  const tail = read.execute({ offset: 6 }, { agent })
-  assert.deepEqual(tail.lines.map(line => line.number), [6, 7])
-  assert.ok(read.output.render({}, tail)[0].text.includes('End of board - total 7 lines'))
+  const tail = read.execute({ offset: 26 }, { agent })
+  assert.deepEqual(tail.lines.map(line => line.number), [26, 27])
+  assert.deepEqual(tail.lines.map(line => line.text), ['### 待决问题', '- 要不要发版？'])
+  assert.ok(read.output.render({}, tail)[0].text.includes('End of board - total 27 lines'))
 
-  assert.throws(() => read.execute({ offset: 8 }, { agent }), /超出公告栏行数/)
+  assert.throws(() => read.execute({ offset: 28 }, { agent }), /超出公告栏行数/)
   assert.throws(() => read.execute({ offset: 0 }, { agent }), /offset/)
   assert.throws(() => read.execute({ limit: 1.5 }, { agent }), /limit/)
-  assert.throws(() => post.execute({ content: '   ' }, { agent }), /不能为空/)
-  assert.throws(() => post.execute({ content: 'x'.repeat(MAX_MESSAGE_CHARS + 1) }, { agent }), /太长/)
-  assert.throws(() => post.execute({}, { agent }), /必须是字符串/)
+  assert.throws(() => post.execute({}, { agent }), /status 必须是字符串/)
+  assert.throws(() => post.execute({ status: '   ' }, { agent }), /status 不能为空/)
+  assert.throws(() => post.execute({ status: 'x', files: 'a.ts' }, { agent }), /files 必须是字符串数组/)
+  assert.throws(() => post.execute({ status: 'x', files: ['a.ts', 2] }, { agent }), /files 的每一项必须是字符串/)
+  assert.throws(() => post.execute({ status: 'x', tests: 2 }, { agent }), /tests 必须是字符串/)
+  assert.throws(() => post.execute({ status: 'x', questions: 'q' }, { agent }), /questions 必须是字符串数组/)
+  assert.throws(() => post.execute({ status: 'x'.repeat(MAX_MESSAGE_CHARS) }, { agent }), /太长/)
 })
 
 test('tools require board when a session joined several and reject non-members', async (t) => {
@@ -610,21 +691,21 @@ test('tools require board when a session joined several and reject non-members',
   const post = toolOf(host, 'bulletin_board_post')
   const read = toolOf(host, 'bulletin_board_read')
 
-  assert.throws(() => post.execute({ content: 'hi' }, { agent }), /请用 board 参数指定/)
+  assert.throws(() => post.execute({ status: 'hi' }, { agent }), /请用 board 参数指定/)
   assert.throws(() => read.execute({}, { agent }), /你加入了多个公告栏/)
   assert.throws(() => read.execute({ board: '不存在' }, { agent }), /没有加入名为/)
 
-  const sent = post.execute({ board: '乙板', content: 'hello 乙' }, { agent })
+  const sent = post.execute({ board: '乙板', status: 'hello 乙' }, { agent })
   assert.equal(sent.board, '乙板')
-  assert.match(readFileSync(boardB.path, 'utf8'), /## session-multi @ [^\n]+\nhello 乙\n/)
+  assert.match(readFileSync(boardB.path, 'utf8'), /## session-multi @ [^\n]+\n### 状态\nhello 乙\n/)
   assert.ok(!readFileSync(boardA.path, 'utf8').includes('hello 乙'))
   assert.equal(read.execute({ board: '甲板' }, { agent }).board, '甲板')
   assert.equal(read.execute({ board: boardA.id }, { agent }).board, '甲板')
 
   const outsider = { id: 'session-outsider' }
   assert.throws(() => read.execute({}, { agent: outsider }), /还没有加入任何公告栏/)
-  assert.throws(() => post.execute({ content: 'hi' }, { agent: outsider }), /还没有加入任何公告栏/)
-  assert.throws(() => post.execute({ content: 'hi' }, {}), /无法确定当前会话 ID/)
+  assert.throws(() => post.execute({ status: 'hi' }, { agent: outsider }), /还没有加入任何公告栏/)
+  assert.throws(() => post.execute({ status: 'hi' }, {}), /无法确定当前会话 ID/)
 })
 
 test('host RPC rejects a duplicate board title', async (t) => {
@@ -654,7 +735,7 @@ test('posting wakes other live members with a reminder (followup) and never the 
   assert.equal(c.injected.length, 1)
 
   const post = toolOf(host, 'bulletin_board_post')
-  const sent = post.execute({ content: '大家好' }, { agent: a })
+  const sent = post.execute({ status: '大家好' }, { agent: a })
 
   assert.equal(a.injected.length, 1)
   assert.equal(a.followedUp.length, 0)
@@ -693,8 +774,8 @@ test('offline members get one coalesced reminder (wake) when they next start', a
   host.agents.delete('session-b')
 
   const post = toolOf(host, 'bulletin_board_post')
-  post.execute({ content: '第一条' }, { agent: a })
-  post.execute({ content: '第二条' }, { agent: a })
+  post.execute({ status: '第一条' }, { agent: a })
+  post.execute({ status: '第二条' }, { agent: a })
   assert.equal(a.followedUp.length, 0)
 
   const listed = await callRpc(host.routes, 'list', {})
@@ -727,7 +808,7 @@ test('wakeOnPost: false only injects reminders into live inboxes', async (t) => 
   await callRpc(host.routes, 'create', { title: '静默提醒', sessionIds: ['session-a', 'session-b'] })
 
   const post = toolOf(host, 'bulletin_board_post')
-  post.execute({ content: 'hello' }, { agent: a })
+  post.execute({ status: 'hello' }, { agent: a })
 
   assert.equal(a.followedUp.length, 0)
   assert.equal(b.followedUp.length, 0)
@@ -742,7 +823,7 @@ test('members that have not received their join notice are not queued for post r
   await callRpc(host.routes, 'create', { title: '未加入', sessionIds: ['session-a', 'session-fresh'] })
 
   const post = toolOf(host, 'bulletin_board_post')
-  post.execute({ content: 'hi' }, { agent: a })
+  post.execute({ status: 'hi' }, { agent: a })
 
   const listed = await callRpc(host.routes, 'list', {})
   const fresh = listed.value.boards[0].members.find(entry => entry.sessionId === 'session-fresh')

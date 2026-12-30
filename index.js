@@ -10,7 +10,8 @@
  *     read/post tool hints;
  *   - two model-facing tools, `bulletin_board_read` and `bulletin_board_post`,
  *     which are the only way sessions need to read/append the board (the post
- *     tool fills the author session id and the timestamp itself);
+ *     tool fills the author session id and the timestamp itself, and writes
+ *     each message in the fixed four-section layout);
  *   - new-message reminders: after a post, every other announced member is
  *     notified (a live session is woken with `agent.followup`, or injected
  *     with `wakeOnPost: false`; an offline member gets a pending count that is
