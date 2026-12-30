@@ -148,7 +148,7 @@ test('client registers the bulletin-board settings section and its locales', () 
   for (const match of source.matchAll(/\bt\('([^']+)'/g)) usedKeys.add(match[1])
   const errorKeys = [
     'titleRequired', 'titleTooLong', 'errSessionIds', 'errSessionId', 'errBoardId',
-    'errBoardNotFound', 'errTooManyMembers', 'errStateCorrupt', 'errRpcUnavailable',
+    'errBoardNotFound', 'errTooManyMembers', 'errStateCorrupt', 'errTitleTaken', 'errRpcUnavailable',
   ]
   for (const key of [...usedKeys, ...errorKeys]) {
     assert.ok(key in registeredLocale.dicts.zh, `zh dictionary is missing ${key}`)

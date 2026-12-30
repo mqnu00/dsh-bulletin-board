@@ -1,8 +1,8 @@
 {
   "name": "dsh-bulletin-board",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Shared text-file bulletin boards for DeepSeek Harness: create a board (one Markdown file), bind sessions, and let each bound session receive one notice and then read and append to the file on its own.",
+  "description": "Shared bulletin boards for DeepSeek Harness: each board is one Markdown file, bound sessions receive a one-line notice, and read/post through two model tools — the post tool fills in the session id and timestamp itself.",
   "license": "MIT",
   "type": "module",
   "main": "./index.js",
@@ -17,6 +17,7 @@
     "index.js",
     "client.js",
     "lib/core.js",
+    "lib/tools.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -28,7 +29,7 @@
     "dsh": ">=0.2.2-rc.5 <0.3.0-0"
   },
   "scripts": {
-    "check": "node --check index.js && node --check client.js && node --check lib/core.js",
+    "check": "node --check index.js && node --check client.js && node --check lib/core.js && node --check lib/tools.js",
     "test": "node --test",
     "verify": "npm run check && npm test"
   },

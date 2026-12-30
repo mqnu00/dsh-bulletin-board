@@ -5,23 +5,26 @@
  * This plugin owns only:
  *   - a tiny state file (`state.json`): board ids/titles and the bound session
  *     ids (+ whether the one-time notice was delivered);
- *   - the one-time notice injected into each bound session at bind time (or at
+ *   - the one-line notice injected into each bound session at bind time (or at
  *     the session's next activation when it was not live);
+ *   - two model-facing tools, `bulletin_board_read` and `bulletin_board_post`,
+ *     which are the only way sessions need to read/append the board (the post
+ *     tool fills the author session id and the timestamp itself);
  *   - Connection RPC endpoints used by the browser settings page:
  *       POST /api/dsh-bulletin-board/{list,create,read,bind,unbind,remove}
  *
- * There is no message store, no file watcher and no cursor: sessions read and
- * append to the Markdown file themselves, exactly as the notice tells them to.
+ * There is no message store, no file watcher and no cursor.
  *
  * @module dsh-bulletin-board
  */
 
 import { BoardError, BoardStore, buildNoticeMessage, resolveDshHome } from './lib/core.js'
+import { createBulletinBoardTools } from './lib/tools.js'
 
 export const name = 'dsh-bulletin-board'
 
-/** The live agent registry is the only hard dependency (notices go into its inboxes). */
-export const inject = ['agents']
+/** Live agents for notice delivery; tools for the read/post board tools. */
+export const inject = ['agents', 'tools']
 
 const NS = 'dsh-bulletin-board'
 
@@ -235,6 +238,10 @@ export function apply(ctx, config) {
       return fail('internal-error', error instanceof Error ? error.message : String(error))
     }
   }
+
+  // Model-facing board tools. `ctx.tools.register` attaches each disposer to
+  // this plugin's context, so unloading the plugin removes them again.
+  for (const tool of createBulletinBoardTools(store)) ctx.tools.register(tool)
 
   ctx.inject(['connection'], (subCtx) => {
     const connection = subCtx.connection ?? subCtx.get?.('connection')

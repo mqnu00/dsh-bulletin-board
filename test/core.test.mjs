@@ -8,6 +8,7 @@ import {
   BoardStore,
   buildNotice,
   buildNoticeMessage,
+  MAX_MESSAGE_CHARS,
   normalizeSessionIds,
   resolveDshHome,
 } from '../lib/core.js'
@@ -158,6 +159,45 @@ test('invalid input is rejected with stable codes', (t) => {
   assert.throws(() => store.read('board-00000000'), expectCode('board-not-found'))
 })
 
+test('duplicate board titles are rejected case-insensitively; removing frees the title', (t) => {
+  const { store } = tempStore(t)
+  const first = store.create({ title: 'Frontend' }).board
+  assert.throws(() => store.create({ title: ' frontend ' }), expectCode('title-taken'))
+  store.remove(first.id)
+  const second = store.create({ title: 'Frontend' }).board
+  assert.equal(second.title, 'Frontend')
+})
+
+test('appendMessage writes the host-supplied author, timestamp and body', (t) => {
+  const { store } = tempStore(t)
+  const { board } = store.create({ title: '板' })
+  const result = store.appendMessage(board.id, 'session-a', '第一行\n第二行', '2026-12-30T02:00:00.000Z')
+  assert.equal(result.timestamp, '2026-12-30T02:00:00.000Z')
+  assert.equal(
+    readFileSync(board.path, 'utf8'),
+    '# 板\n\n## session-a @ 2026-12-30T02:00:00.000Z\n第一行\n第二行\n',
+  )
+
+  store.appendMessage(board.id, 'session-b', '  reply  ')
+  const content = readFileSync(board.path, 'utf8')
+  assert.match(content, /\n\n## session-b @ \d{4}-\d{2}-\d{2}T[^ ]+Z\nreply\n$/)
+  assert.deepEqual(store.boardLines(board.id).slice(0, 5), [
+    '# 板', '', '## session-a @ 2026-12-30T02:00:00.000Z', '第一行', '第二行',
+  ])
+
+  assert.throws(() => store.appendMessage(board.id, 'session-a', '   '), expectCode('empty-message'))
+  assert.throws(() => store.appendMessage(board.id, 'session-a', 'x'.repeat(MAX_MESSAGE_CHARS + 1)), expectCode('message-too-long'))
+  assert.throws(() => store.appendMessage(board.id, '', 'hi'), expectCode('invalid-session-id'))
+})
+
+test('boardLines recreates a missing board file with its title header', (t) => {
+  const { store } = tempStore(t)
+  const { board } = store.create({ title: '自愈' })
+  unlinkSync(board.path)
+  assert.deepEqual(store.boardLines(board.id), ['# 自愈'])
+  assert.equal(existsSync(board.path), true)
+})
+
 test('resolveDshHome honours DSH_HOME and otherwise falls back to ~/.dsh', () => {
   assert.equal(resolveDshHome({ DSH_HOME: ' /tmp/dsh-home ' }), '/tmp/dsh-home')
   assert.ok(resolveDshHome({}).endsWith('/.dsh'))
@@ -165,19 +205,16 @@ test('resolveDshHome honours DSH_HOME and otherwise falls back to ~/.dsh', () =>
 
 // ── notice / message ─────────────────────────────────────────────────────────
 
-test('the notice carries the file path, identity hint, format and rules', (t) => {
+test('the join notice is exactly one line with no file path or instructions', (t) => {
   const { store } = tempStore(t)
   const { board } = store.create({ title: '前端讨论', sessionIds: ['session-a'] })
   const notice = buildNotice(board)
 
-  assert.ok(notice.includes('前端讨论'))
-  assert.ok(notice.includes(board.path))
-  assert.ok(notice.includes('echo $DSH_SESSION_ID'))
-  assert.ok(notice.includes('## <你的会话ID> @ <ISO 时间戳>'))
-  assert.ok(notice.includes('你自己决定'))
-  assert.ok(notice.includes('只追加'))
-  assert.ok(notice.includes('不要修改或删除已有内容'))
-  assert.ok(notice.includes('其他成员会话也收到了这份通知'))
+  assert.equal(notice, '你已加入公告栏「前端讨论」')
+  assert.ok(!notice.includes(board.path))
+  assert.ok(!notice.includes('$DSH_SESSION_ID'))
+  assert.ok(!notice.includes('##'))
+  assert.ok(!notice.includes('公告栏文件'))
 })
 
 test('the injected message is a user message stamped with this plugin source', (t) => {
@@ -189,11 +226,12 @@ test('the injected message is a user message stamped with this plugin source', (
   assert.match(message.id, /^[0-9a-f-]{36}$/)
   assert.equal(message.content.length, 1)
   assert.equal(message.content[0].type, 'text')
+  assert.equal(message.content[0].text, '你已加入公告栏「前端讨论」')
   assert.equal(message.content[0].text, buildNotice(board))
   assert.equal(message.source.kind, 'dsh-bulletin-board')
   assert.equal(message.source.form, 'notice')
   assert.ok(message.source.summary.length <= 120)
-  assert.ok(message.source.summary.includes('前端讨论'))
+  assert.equal(message.source.summary, '你已加入公告栏「前端讨论」')
 })
 
 // ── Host integration with a fake context ─────────────────────────────────────
@@ -215,6 +253,7 @@ function setupHost(t) {
   const agents = new Map()
   const listeners = new Map()
   const routes = new Map()
+  const tools = new Map()
   const warnings = []
   const logger = { warn: (message) => { warnings.push(String(message)) } }
   const connection = {
@@ -239,13 +278,19 @@ function setupHost(t) {
       callback(ctx)
       return () => {}
     },
+    tools: {
+      register(definition) {
+        tools.set(definition.name, definition)
+        return () => { tools.delete(definition.name) }
+      },
+    },
     get(service) {
       return service === 'connection' ? connection : undefined
     },
     connection,
   }
   apply(ctx, { homeDir: home })
-  return { home, agents, listeners, routes, warnings }
+  return { home, agents, listeners, routes, tools, warnings }
 }
 
 async function callRpc(routes, endpoint, payload) {
@@ -288,7 +333,8 @@ test('host RPC: create, bind a live session, list, read, unbind, remove', async 
   assert.equal(bound.ok, true)
   assert.equal(bound.value.board.members[0].announced, true)
   assert.equal(agent.injected.length, 1)
-  assert.ok(agent.injected[0].content[0].text.includes(board.path))
+  assert.equal(agent.injected[0].content[0].text, '你已加入公告栏「团队公告」')
+  assert.ok(!agent.injected[0].content[0].text.includes(board.path))
   assert.ok(agent.injected[0].source.summary.includes('团队公告'))
 
   // Binding the same session again must not inject a second notice.
@@ -327,7 +373,7 @@ test('offline bind delivers exactly once when the session next starts', async (t
   assert.equal(listener({ agent, source: 'fresh' }), undefined)
   await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(agent.injected.length, 1)
-  assert.ok(agent.injected[0].content[0].text.includes(board.path))
+  assert.equal(agent.injected[0].content[0].text, '你已加入公告栏「离线板」')
 
   const listed = await callRpc(host.routes, 'list', {})
   assert.equal(listed.value.boards[0].members[0].announced, true)
@@ -405,4 +451,126 @@ test('a notice failure does not prevent the bind from being saved', async (t) =>
   assert.equal(created.ok, true)
   assert.equal(created.value.board.members[0].announced, false)
   assert.ok(host.warnings.some(line => line.includes('failed to deliver notice')))
+})
+
+// ── model-facing tools ───────────────────────────────────────────────────────
+
+function toolOf(host, name) {
+  const definition = host.tools.get(name)
+  assert.ok(definition, `${name} should be registered`)
+  return definition
+}
+
+test('host registers the read and post tools with the expected schemas', (t) => {
+  const host = setupHost(t)
+  assert.deepEqual([...host.tools.keys()].sort(), ['bulletin_board_post', 'bulletin_board_read'])
+
+  const read = toolOf(host, 'bulletin_board_read')
+  assert.equal(read.parameters.type, 'object')
+  assert.deepEqual(Object.keys(read.parameters.properties).sort(), ['board', 'limit', 'offset'])
+  assert.equal(read.parameters.additionalProperties, false)
+  assert.deepEqual(read.output.schema.required, ['board', 'offset', 'lines', 'totalLines'])
+  assert.equal(typeof read.output.render, 'function')
+
+  const post = toolOf(host, 'bulletin_board_post')
+  assert.deepEqual(post.parameters.required, ['content'])
+  assert.deepEqual(Object.keys(post.parameters.properties).sort(), ['board', 'content'])
+  assert.equal(post.parameters.additionalProperties, false)
+  assert.deepEqual(post.output.schema.required, ['board', 'timestamp'])
+})
+
+test('bulletin_board_post fills session id and timestamp; read paginates with line numbers', async (t) => {
+  const host = setupHost(t)
+  const agent = makeAgent('session-a')
+  host.agents.set('session-a', agent)
+  const board = (await callRpc(host.routes, 'create', { title: '前端讨论' })).value.board
+  await callRpc(host.routes, 'bind', { boardId: board.id, sessionIds: ['session-a'] })
+
+  const post = toolOf(host, 'bulletin_board_post')
+  const read = toolOf(host, 'bulletin_board_read')
+
+  const sent = post.execute({ content: '大家好，第一条消息' }, { agent })
+  assert.equal(sent.board, '前端讨论')
+  assert.match(sent.timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+  assert.equal(
+    post.output.render({ content: '大家好，第一条消息' }, sent)[0].text,
+    `已发送到公告栏「前端讨论」（${sent.timestamp}）。`,
+  )
+  assert.ok(readFileSync(board.path, 'utf8').includes(`\n## session-a @ ${sent.timestamp}\n大家好，第一条消息\n`))
+
+  // Extra author/time fields from the caller are ignored: the host supplies both.
+  const second = post.execute(
+    { content: '第二条', session_id: 'session-evil', timestamp: '1999-01-01T00:00:00.000Z' },
+    { agent },
+  )
+  assert.match(second.timestamp, /^20\d\d-/)
+  const raw = readFileSync(board.path, 'utf8')
+  assert.ok(!raw.includes('session-evil'))
+  assert.ok(!raw.includes('1999-01-01'))
+
+  const all = read.execute({}, { agent })
+  assert.equal(all.board, '前端讨论')
+  assert.equal(all.offset, 1)
+  assert.equal(all.totalLines, 7)
+  assert.deepEqual(all.lines.slice(0, 3).map(line => line.number), [1, 2, 3])
+  assert.deepEqual(all.lines.slice(0, 3).map(line => line.text), [
+    '# 前端讨论', '', `## session-a @ ${sent.timestamp}`,
+  ])
+  const text = read.output.render({}, all)[0].text
+  assert.ok(text.includes('<board>前端讨论</board>'))
+  assert.ok(text.includes('1: # 前端讨论'))
+  assert.ok(text.includes(`3: ## session-a @ ${sent.timestamp}`))
+  assert.ok(text.includes('End of board - total 7 lines'))
+
+  const page = read.execute({ offset: 2, limit: 2 }, { agent })
+  assert.deepEqual(page.lines.map(line => line.number), [2, 3])
+  const footer = read.output.render({ offset: 2, limit: 2 }, page)[0].text
+  assert.ok(footer.includes('Showing lines 2-3 of 7'))
+  assert.ok(footer.includes('offset=4'))
+
+  const tail = read.execute({ offset: 6 }, { agent })
+  assert.deepEqual(tail.lines.map(line => line.number), [6, 7])
+  assert.ok(read.output.render({}, tail)[0].text.includes('End of board - total 7 lines'))
+
+  assert.throws(() => read.execute({ offset: 8 }, { agent }), /超出公告栏行数/)
+  assert.throws(() => read.execute({ offset: 0 }, { agent }), /offset/)
+  assert.throws(() => read.execute({ limit: 1.5 }, { agent }), /limit/)
+  assert.throws(() => post.execute({ content: '   ' }, { agent }), /不能为空/)
+  assert.throws(() => post.execute({ content: 'x'.repeat(MAX_MESSAGE_CHARS + 1) }, { agent }), /太长/)
+  assert.throws(() => post.execute({}, { agent }), /必须是字符串/)
+})
+
+test('tools require board when a session joined several and reject non-members', async (t) => {
+  const host = setupHost(t)
+  const agent = makeAgent('session-multi')
+  host.agents.set('session-multi', agent)
+  const boardA = (await callRpc(host.routes, 'create', { title: '甲板', sessionIds: ['session-multi'] })).value.board
+  const boardB = (await callRpc(host.routes, 'create', { title: '乙板', sessionIds: ['session-multi'] })).value.board
+
+  const post = toolOf(host, 'bulletin_board_post')
+  const read = toolOf(host, 'bulletin_board_read')
+
+  assert.throws(() => post.execute({ content: 'hi' }, { agent }), /请用 board 参数指定/)
+  assert.throws(() => read.execute({}, { agent }), /你加入了多个公告栏/)
+  assert.throws(() => read.execute({ board: '不存在' }, { agent }), /没有加入名为/)
+
+  const sent = post.execute({ board: '乙板', content: 'hello 乙' }, { agent })
+  assert.equal(sent.board, '乙板')
+  assert.match(readFileSync(boardB.path, 'utf8'), /## session-multi @ [^\n]+\nhello 乙\n/)
+  assert.ok(!readFileSync(boardA.path, 'utf8').includes('hello 乙'))
+  assert.equal(read.execute({ board: '甲板' }, { agent }).board, '甲板')
+  assert.equal(read.execute({ board: boardA.id }, { agent }).board, '甲板')
+
+  const outsider = { id: 'session-outsider' }
+  assert.throws(() => read.execute({}, { agent: outsider }), /还没有加入任何公告栏/)
+  assert.throws(() => post.execute({ content: 'hi' }, { agent: outsider }), /还没有加入任何公告栏/)
+  assert.throws(() => post.execute({ content: 'hi' }, {}), /无法确定当前会话 ID/)
+})
+
+test('host RPC rejects a duplicate board title', async (t) => {
+  const host = setupHost(t)
+  assert.equal((await callRpc(host.routes, 'create', { title: '同名板' })).ok, true)
+  const duplicate = await callRpc(host.routes, 'create', { title: ' 同名板 ' })
+  assert.equal(duplicate.ok, false)
+  assert.equal(duplicate.error.code, 'title-taken')
 })

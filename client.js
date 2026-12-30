@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
     const zh = {
       nav: '公告栏',
       title: '公告栏',
-      intro: '每个公告栏就是磁盘上的一个文本文件。把会话绑定进来，它们会各收到一条通知，之后自己读文件、自己追加消息。',
+      intro: '每个公告栏是一份共享文本。把会话绑定进来，它们会各收到一条通知「你已加入公告栏「…」」，之后用 bulletin_board_read / bulletin_board_post 工具读写公告栏。',
       refreshList: '刷新列表',
       newLabel: '公告栏标题',
       newPlaceholder: '新公告栏标题，比如：前端讨论',
@@ -68,13 +68,14 @@ window.__ModuleLoader__.load({
       errBoardNotFound: '找不到这个公告栏，可能已被删除。',
       errTooManyMembers: '一个公告栏最多绑定 64 个会话。',
       errStateCorrupt: '公告栏状态文件损坏了（state.json）。',
+      errTitleTaken: '已经有同名公告栏了，换个标题。',
       errRpcUnavailable: '连不上宿主，请确认 DSH 正常运行。',
     }
 
     const en = {
       nav: 'Bulletin boards',
       title: 'Bulletin boards',
-      intro: 'Each bulletin board is a plain text file on disk. Bind sessions to it: each one receives a single notice and then reads and appends to the file on its own.',
+      intro: 'Each board is shared text. Bind sessions to it: each one receives a single notice (“你已加入公告栏「…」”) and then reads and posts through the bulletin_board_read / bulletin_board_post tools.',
       refreshList: 'Refresh list',
       newLabel: 'Board title',
       newPlaceholder: 'New board title, e.g. Frontend discussion',
@@ -121,6 +122,7 @@ window.__ModuleLoader__.load({
       errBoardNotFound: 'Board not found; it may have been deleted.',
       errTooManyMembers: 'A board holds at most 64 sessions.',
       errStateCorrupt: 'The board state file (state.json) is corrupt.',
+      errTitleTaken: 'A board with that title already exists. Choose another title.',
       errRpcUnavailable: 'Cannot reach the host. Check that DSH is running.',
     }
 
@@ -133,6 +135,7 @@ window.__ModuleLoader__.load({
       'board-not-found': 'errBoardNotFound',
       'too-many-members': 'errTooManyMembers',
       'state-corrupt': 'errStateCorrupt',
+      'title-taken': 'errTitleTaken',
       'rpc-unavailable': 'errRpcUnavailable',
     }
 
