@@ -12,6 +12,11 @@
  *     which are the only way sessions need to read/append the board (the post
  *     tool fills the author session id and the timestamp itself, and writes
  *     each message in the fixed four-section layout);
+ *   - new-session start: the bind RPC accepts `wakeNotices: true` (used for
+ *     sessions created from the bind picker) so the join notice is delivered
+ *     with `followup` and starts the first turn; DSH only lists non-blank
+ *     sessions in the sidebar, and starting that turn is what makes the new
+ *     session visible;
  *   - new-message reminders: after a post, every other announced member is
  *     notified (a live session is woken with `agent.followup`, or injected
  *     with `wakeOnPost: false`; an offline member gets a pending count that is
@@ -135,10 +140,16 @@ export function apply(ctx, config) {
    * Deliver everything pending for one session that just became live: join
    * notices go into the inbox (as before), while post reminders wake the
    * session with `followup` so an idle-but-now-open session acts on them.
+   * `wakeNotices` is used right after creating a session: DSH's sidebar hides
+   * blank sessions (those whose first turn has not started), so the join notice
+   * is delivered with `followup` to start that first turn and make the new
+   * session visible.
    * @param {string} sessionId - bound session id.
+   * @param {{wakeNotices?: boolean}} [options] - wake join notices instead of only injecting them.
    * @returns {number} number of messages handed to the agent now.
    */
-  function deliverPending(sessionId) {
+  function deliverPending(sessionId, options = {}) {
+    const wakeNotices = options?.wakeNotices === true
     const agent = liveAgent(sessionId)
     if (agent === undefined || agent === null) return 0
     let delivered = 0
@@ -152,7 +163,9 @@ export function apply(ctx, config) {
     }
     for (const { board } of pending) {
       try {
-        agent.inject(buildNoticeMessage(board))
+        const notice = buildNoticeMessage(board)
+        if (wakeNotices && typeof agent.followup === 'function') agent.followup(notice)
+        else agent.inject(notice)
         store.markAnnounced(board.id, sessionId)
         delivered += 1
       } catch (error) {
@@ -296,7 +309,8 @@ export function apply(ctx, config) {
      */
     bind(payload) {
       const { board, added } = store.bind(requireBoardId(payload), payload?.sessionIds)
-      for (const sessionId of added) deliverPending(sessionId)
+      const wakeNotices = payload?.wakeNotices === true
+      for (const sessionId of added) deliverPending(sessionId, { wakeNotices })
       return { board: store.get(board.id) }
     },
 

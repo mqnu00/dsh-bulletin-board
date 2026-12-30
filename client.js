@@ -78,6 +78,7 @@ window.__ModuleLoader__.load({
       createNamePlaceholder: '新会话名',
       createAndBind: '创建并绑定',
       creatingSession: '正在创建…',
+      createSessionHint: '创建后会立即向新会话投递加入通知并启动它（会调用一次模型），这样它才会显示在侧边栏。',
       noWorkspaces: '还没有工作区，先在侧边栏添加工作区。',
       bindExisting: '或绑定已有会话',
       bindFilter: '按标题或会话 ID 筛选…',
@@ -168,6 +169,7 @@ window.__ModuleLoader__.load({
       createNamePlaceholder: 'New session name',
       createAndBind: 'Create & bind',
       creatingSession: 'Creating…',
+      createSessionHint: 'The new session starts with the join notice (one model turn), which is what makes it appear in the sidebar.',
       noWorkspaces: 'No workspaces yet; add one from the sidebar first.',
       bindExisting: 'Or bind existing sessions',
       bindFilter: 'Filter by title or session ID…',
@@ -716,7 +718,9 @@ window.__ModuleLoader__.load({
           setPickerError('')
           try {
             const sessionId = await createNamedSession(sessions, chosen ? chosen.id : '', newSessionName)
-            await rpc('bind', { boardId: board.id, sessionIds: [sessionId] })
+            // DSH hides blank sessions in the sidebar, so wake the new
+            // session with its join notice: the first turn makes it visible.
+            await rpc('bind', { boardId: board.id, sessionIds: [sessionId], wakeNotices: true })
             setNewSessionName('')
             setPicks([])
             setFilter('')
@@ -867,6 +871,9 @@ window.__ModuleLoader__.load({
                       onClick: () => { void createAndBindSession(board) },
                     }, creating ? t('creatingSession') : t('createAndBind')),
                   ),
+              workspaceItems.length > 0
+                ? h('div', { className: 'dshbb-muted' }, t('createSessionHint'))
+                : null,
             ),
             pickerError === '' ? null : h('div', { className: 'dshbb-error' }, pickerError),
             h('div', { className: 'dshbb-picker-divider' }, h('span', null, t('bindExisting'))),

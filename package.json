@@ -1,8 +1,8 @@
 {
   "name": "dsh-bulletin-board",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
-  "description": "Shared bulletin boards for DeepSeek Harness: each board is one Markdown file, bound sessions receive a notice and read/post through two model tools — posts use a fixed four-section format (status / files / tests / open questions), the settings page renders them as Markdown message cards, and the bind picker can create a named session in a workspace.",
+  "description": "Shared bulletin boards for DeepSeek Harness: each board is one Markdown file, bound sessions receive a notice and read/post through two model tools — posts use a fixed four-section format (status / files / tests / open questions), the settings page renders them as Markdown message cards, and the bind picker can create, start, and bind a named session in a workspace.",
   "license": "MIT",
   "type": "module",
   "main": "./index.js",

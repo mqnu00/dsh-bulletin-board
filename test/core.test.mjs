@@ -245,6 +245,8 @@ test('the join notice opens with the board name and carries the tool hints, with
   assert.ok(notice.includes('questions'))
   assert.ok(notice.includes('状态 / 改动文件 / 测试 / 待决问题'))
   assert.ok(notice.includes('会话 ID 和时间戳由系统自动写入'))
+  assert.ok(notice.includes('不用回复'))
+  assert.ok(notice.includes('不用立刻读公告栏'))
   assert.ok(notice.includes('board 参数'))
   assert.ok(notice.includes('不必每条都回'))
   assert.ok(notice.includes('其他成员会收到新消息提醒'))
@@ -421,6 +423,30 @@ test('host RPC: create, bind a live session, list, read, unbind, remove', async 
   assert.equal(existsSync(board.path), false)
   const empty = await callRpc(host.routes, 'list', {})
   assert.deepEqual(empty.value.boards, [])
+})
+
+test('bind with wakeNotices starts a new session with the join notice via followup', async (t) => {
+  const host = setupHost(t)
+  const agent = makeAgent('session-new')
+  host.agents.set('session-new', agent)
+  const created = await callRpc(host.routes, 'create', { title: '启动板' })
+  assert.equal(created.ok, true)
+  const board = created.value.board
+
+  const bound = await callRpc(host.routes, 'bind', {
+    boardId: board.id,
+    sessionIds: ['session-new'],
+    wakeNotices: true,
+  })
+  assert.equal(bound.ok, true)
+  assert.equal(bound.value.board.members[0].announced, true)
+  assert.equal(agent.injected.length, 0)
+  assert.equal(agent.followedUp.length, 1)
+  const notice = agent.followedUp[0]
+  assert.equal(notice.role, 'user')
+  assert.equal(notice.source.kind, 'dsh-bulletin-board')
+  assert.ok(notice.content[0].text.startsWith('你已加入公告栏「启动板」\n'))
+  assert.ok(notice.content[0].text.includes('不用回复'))
 })
 
 test('offline bind delivers exactly once when the session next starts', async (t) => {
