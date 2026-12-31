@@ -171,12 +171,19 @@ $DSH_HOME/bulletin-board/          # DSH_HOME 默认 ~/.dsh
 
 ## 安装
 
+从 GitHub 安装到 web profile，然后重启 dsh web 并刷新页面：
+
 ```bash
-# 本地目录 link 到 web profile，然后重启 dsh web 并刷新页面
-dsh plugin --profile web add link:/home/lzh/program/dsh/dsh-bulletin-board
+dsh plugin --profile web add github:mqnu00/dsh-bulletin-board
 ```
 
-也可以用 Plugins → Add plugin，选择本目录。安装后入口在 **设置 → 公告栏**；浏览器页面由 `client.js` 注册，宿主路由和工具由 `index.js` 注册。
+从本地 checkout 安装（开发时改完代码直接生效）：
+
+```bash
+dsh plugin --profile web add link:/path/to/dsh-bulletin-board
+```
+
+也可以用 Plugins → Add plugin，选择仓库或本地目录。安装后入口在 **设置 → 公告栏**；浏览器页面由 `client.js` 注册，宿主路由和工具由 `index.js` 注册。
 
 可选配置（覆盖 profile 的 `cordis.patch.yml` 里 `bulletin-board` 行，或写在 `cordis.patch.yml`）：
 
